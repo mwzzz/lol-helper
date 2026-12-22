@@ -1,0 +1,13 @@
+services:
+  lol-helper:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: lol-helper
+    ports:
+      - "3000:3000"
+    env_file:
+      - ../.env
+    volumes:
+      - ../data:/app/data
+    restart: unless-stopped

@@ -1,0 +1,9 @@
+[Unit]
+Description=Run LoL Helper SQLite backup daily at 04:30 Asia/Shanghai
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

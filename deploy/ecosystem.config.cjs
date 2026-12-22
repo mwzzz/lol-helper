@@ -1,0 +1,16 @@
+module.exports = {
+  apps: [
+    {
+      name: 'lol-helper-server',
+      script: 'server/src/index.mjs',
+      cwd: __dirname + '/..',
+      instances: 1,
+      autorestart: true,
+      max_memory_restart: '300M',
+      env: {
+        NODE_ENV: 'production',
+        PORT: 3000,
+      },
+    },
+  ],
+};

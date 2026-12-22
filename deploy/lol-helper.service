@@ -1,0 +1,28 @@
+[Unit]
+Description=LoL Helper API (cc.mwdec25.cn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lolhelper
+Group=lolhelper
+WorkingDirectory=/opt/lol-helper
+EnvironmentFile=/opt/lol-helper/.env
+ExecStart=/usr/local/bin/node /opt/lol-helper/server/src/index.mjs
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+KillSignal=SIGTERM
+MemoryMax=300M
+
+# 加固：只允许写 /opt/lol-helper/data
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ReadWritePaths=/opt/lol-helper/data
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=LoL Helper SQLite Daily Backup
+
+[Service]
+Type=oneshot
+User=lolhelper
+Group=lolhelper
+ExecStart=/opt/lol-helper/deploy/backup.sh
