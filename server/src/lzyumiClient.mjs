@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { DEFAULT_AREA_ID, DEFAULT_COUNT, getAreaById } from '../../shared/areas.mjs';
-import { parsePlayerMatches, parseSoloRankHistory, stripHtml } from '../../shared/parser.mjs';
+import {
+  parseMatchDetail,
+  parseMatchListForSettle,
+  parsePlayerMatches,
+  parseSoloRankHistory,
+  stripHtml,
+} from '../../shared/parser.mjs';
 
 const USER_ICON_BASE =
   'https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/';
@@ -242,6 +248,366 @@ export class LzyumiClient {
       }
       return result;
     });
+  }
+
+  async queryPlayerMatchesRaw({
+    nickname,
+    areaId = DEFAULT_AREA_ID,
+    allCount = 10,
+    forceRefresh = false,
+  }) {
+    const cleanName = String(nickname || '').trim();
+    if (!cleanName) {
+      return {
+        status: 'error',
+        nickname: '',
+        errorCode: 'INVALID_NICKNAME',
+        message: '请输入玩家游戏 ID',
+      };
+    }
+
+    const area = getAreaById(areaId);
+    const parsedCount = Number(allCount);
+    const clampedCount = Number.isFinite(parsedCount)
+      ? Math.min(50, Math.max(1, Math.round(parsedCount)))
+      : 10;
+
+    const cacheKey = `raw|${this.getCacheKey(cleanName, area.id, clampedCount)}`;
+    if (!forceRefresh && this.cacheTtlMs > 0) {
+      const cached = this.cache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < this.cacheTtlMs) {
+        return { ...cached.data, cached: true };
+      }
+    }
+
+    if (!this.isAuthConfigured()) {
+      return {
+        status: 'error',
+        nickname: cleanName,
+        areaId: area.id,
+        areaName: area.name,
+        errorCode: 'AUTH_NOT_CONFIGURED',
+        message: '战绩查询服务尚未配置上游账号',
+      };
+    }
+
+    return this.queue.run(async () => {
+      const result = await this._queryRawListWithRetry(cleanName, area, clampedCount);
+      if (result.status === 'ok' || result.status === 'not_found_or_private') {
+        if (this.cacheTtlMs > 0) {
+          this.cache.set(cacheKey, { ts: Date.now(), data: result });
+        }
+      }
+      return result;
+    });
+  }
+
+  async queryMatchDetail({ openId, gameId, areaId = DEFAULT_AREA_ID, forceRefresh = false }) {
+    const cleanOpenId = String(openId || '').trim();
+    const cleanGameId = String(gameId || '').trim();
+    const area = getAreaById(areaId);
+
+    if (!cleanOpenId || !cleanGameId) {
+      return {
+        status: 'error',
+        errorCode: 'INVALID_PARAMS',
+        message: '缺少 openId 或 gameId',
+      };
+    }
+    if (cleanGameId.includes('0123456789')) {
+      return {
+        status: 'error',
+        errorCode: 'UNSUPPORTED_GAME_ID',
+        message: '该对局暂不支持拉取 10 人结算详情',
+      };
+    }
+
+    const cacheKey = `detail|${area.id}|${cleanGameId}`;
+    if (!forceRefresh && this.cacheTtlMs > 0) {
+      const cached = this.cache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < this.cacheTtlMs) {
+        return { ...cached.data, cached: true };
+      }
+    }
+
+    if (!this.isAuthConfigured()) {
+      return {
+        status: 'error',
+        errorCode: 'AUTH_NOT_CONFIGURED',
+        message: '战绩查询服务尚未配置上游账号',
+      };
+    }
+
+    return this.queue.run(async () => {
+      const result = await this._queryDetailWithRetry(cleanOpenId, cleanGameId, area);
+      if (result.status === 'ok') {
+        if (this.cacheTtlMs > 0) {
+          this.cache.set(cacheKey, { ts: Date.now(), data: result });
+        }
+      }
+      return result;
+    });
+  }
+
+  async _queryRawListWithRetry(cleanName, area, allCount) {
+    let reloginUsed = false;
+    let transientRetryUsed = false;
+
+    while (true) {
+      let token;
+      try {
+        token = await this.ensureToken();
+      } catch (err) {
+        return {
+          status: 'error',
+          nickname: cleanName,
+          areaId: area.id,
+          areaName: area.name,
+          errorCode: err.errorCode || 'AUTH_ERROR',
+          message: err.message || '查询账号认证失败',
+        };
+      }
+
+      const { lzyumiSign, signStr } = buildSignParams(this.nowFn());
+      const url =
+        `${this.baseUrl}?nickname=${encodeNicknameForQuery(cleanName)}` +
+        `&allCount=${allCount}` +
+        `&areaId=${area.id}` +
+        `&areaName=${encodeURIComponent(area.name)}` +
+        `&seleMe=1&filter=1&openId=&modelId=1` +
+        `&lzyumiSign=${lzyumiSign}` +
+        `&signStr=${signStr}` +
+        `&lzyumitokenstr=${encodeURIComponent(token)}`;
+
+      let resp;
+      try {
+        resp = await this.fetchJson(url);
+      } catch (err) {
+        if (!transientRetryUsed) {
+          transientRetryUsed = true;
+          await sleep(this.retryBackoffMs);
+          continue;
+        }
+        return {
+          status: 'error',
+          nickname: cleanName,
+          areaId: area.id,
+          areaName: area.name,
+          errorCode: 'NETWORK_ERROR',
+          message: err?.name === 'TimeoutError' ? '查询超时，请稍后重试' : '网络请求失败，请稍后重试',
+        };
+      }
+
+      const code = Number(resp?.code);
+
+      if (code === 1) {
+        const battleInfo = resp.battleInfo || {};
+        const actualArea = getAreaById(battleInfo.areaId || area.id);
+        const iconId = battleInfo.iconId;
+        const matches = parseMatchListForSettle(resp.data);
+
+        return {
+          status: 'ok',
+          nickname: cleanName,
+          openId: String(battleInfo.openId || ''),
+          areaId: actualArea.id,
+          areaName: actualArea.name,
+          queriedCount: allCount,
+          queriedAt: this.nowFn().toISOString(),
+          profile: {
+            name: battleInfo.nameInfoNew || cleanName,
+            areaId: actualArea.id,
+            areaName: actualArea.name,
+            level: battleInfo.level ?? null,
+            iconUrl: iconId != null ? `${USER_ICON_BASE}${iconId}.png` : '',
+            publicInfo: resp.publicInfo || '',
+          },
+          matches,
+        };
+      }
+
+      if (code === 6) {
+        if (!reloginUsed && this.user && this.pass) {
+          reloginUsed = true;
+          try {
+            await this.login(true);
+            continue;
+          } catch (err) {
+            return {
+              status: 'error',
+              nickname: cleanName,
+              areaId: area.id,
+              areaName: area.name,
+              errorCode: err.errorCode || 'AUTH_RELOGIN_FAILED',
+              message: err.message || '登录态已失效且自动重登失败',
+            };
+          }
+        }
+        return {
+          status: 'error',
+          nickname: cleanName,
+          areaId: area.id,
+          areaName: area.name,
+          errorCode: 'AUTH_EXPIRED',
+          message: '查询凭证已失效，请检查账号配置或重新登录',
+        };
+      }
+
+      if (code === 2) {
+        const msg = stripHtml(resp?.data?.[0]?.titleTime || '');
+        return {
+          status: 'not_found_or_private',
+          nickname: cleanName,
+          openId: '',
+          areaId: area.id,
+          areaName: area.name,
+          message: msg || '未查到该玩家战绩或已隐藏战绩',
+          matches: [],
+        };
+      }
+
+      if (code === 5) {
+        return {
+          status: 'error',
+          nickname: cleanName,
+          areaId: area.id,
+          areaName: area.name,
+          errorCode: 'VIP_EXPIRED',
+          message: '查询账号时长不足，请续费',
+        };
+      }
+
+      if (code === 7 || code === 8) {
+        if (!transientRetryUsed) {
+          transientRetryUsed = true;
+          await sleep(this.retryBackoffMs);
+          continue;
+        }
+        return {
+          status: 'error',
+          nickname: cleanName,
+          areaId: area.id,
+          areaName: area.name,
+          errorCode: 'UPSTREAM_BUSY',
+          message: '战绩服务器繁忙，请稍后重试',
+        };
+      }
+
+      return {
+        status: 'error',
+        nickname: cleanName,
+        areaId: area.id,
+        areaName: area.name,
+        errorCode: `UPSTREAM_CODE_${code}`,
+        message: stripHtml(resp?.message || '') || `查询失败（code=${resp?.code ?? 'unknown'}）`,
+      };
+    }
+  }
+
+  async _queryDetailWithRetry(cleanOpenId, cleanGameId, area) {
+    let reloginUsed = false;
+    let transientRetryUsed = false;
+
+    while (true) {
+      let token;
+      try {
+        token = await this.ensureToken();
+      } catch (err) {
+        return {
+          status: 'error',
+          errorCode: err.errorCode || 'AUTH_ERROR',
+          message: err.message || '查询账号认证失败',
+        };
+      }
+
+      const { lzyumiSign, signStr } = buildSignParams(this.nowFn());
+      const url =
+        `${this.baseUrl}/findOrderDetailInfoAll` +
+        `?openId=${encodeURIComponent(cleanOpenId)}` +
+        `&gameId=${encodeURIComponent(cleanGameId)}` +
+        `&areaId=${area.id}` +
+        `&lzyumiSign=${lzyumiSign}` +
+        `&signStr=${signStr}` +
+        `&lzyumitokenstr=${encodeURIComponent(token)}`;
+
+      let resp;
+      try {
+        resp = await this.fetchJson(url);
+      } catch (err) {
+        if (!transientRetryUsed) {
+          transientRetryUsed = true;
+          await sleep(this.retryBackoffMs);
+          continue;
+        }
+        return {
+          status: 'error',
+          errorCode: 'NETWORK_ERROR',
+          message: err?.name === 'TimeoutError' ? '拉取对局详情超时，请重试' : '网络请求失败，请重试',
+        };
+      }
+
+      const code = Number(resp?.code);
+
+      if (code === 1) {
+        const parsed = parseMatchDetail(resp.data, area.id);
+        return {
+          status: 'ok',
+          gameId: cleanGameId,
+          areaId: area.id,
+          areaName: area.name,
+          queriedAt: this.nowFn().toISOString(),
+          ...parsed,
+        };
+      }
+
+      if (code === 6) {
+        if (!reloginUsed && this.user && this.pass) {
+          reloginUsed = true;
+          try {
+            await this.login(true);
+            continue;
+          } catch (err) {
+            return {
+              status: 'error',
+              errorCode: err.errorCode || 'AUTH_RELOGIN_FAILED',
+              message: err.message || '登录态已失效且自动重登失败',
+            };
+          }
+        }
+        return {
+          status: 'error',
+          errorCode: 'AUTH_EXPIRED',
+          message: '查询凭证已失效，请检查账号配置或重新登录',
+        };
+      }
+
+      if (code === 5) {
+        return {
+          status: 'error',
+          errorCode: 'VIP_EXPIRED',
+          message: '查询账号时长不足，请续费',
+        };
+      }
+
+      if (code === 7 || code === 8) {
+        if (!transientRetryUsed) {
+          transientRetryUsed = true;
+          await sleep(this.retryBackoffMs);
+          continue;
+        }
+        return {
+          status: 'error',
+          errorCode: 'UPSTREAM_BUSY',
+          message: '战绩服务器繁忙，请稍后重试',
+        };
+      }
+
+      return {
+        status: 'error',
+        errorCode: `UPSTREAM_CODE_${code}`,
+        message: stripHtml(resp?.message || '') || `拉取对局详情失败（code=${resp?.code ?? 'unknown'}）`,
+      };
+    }
   }
 
   async _queryWithRetry(cleanName, area, allCount) {

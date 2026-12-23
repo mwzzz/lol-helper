@@ -56,5 +56,8 @@ export const config = {
   adminUser: (process.env.ADMIN_USER || 'admin').trim(),
   adminPass: (process.env.ADMIN_PASS || '').trim(),
   newUserCredits: Math.max(0, Number(process.env.NEW_USER_CREDITS ?? 10)),
+  referralRewardCredits: Math.max(0, Number(process.env.REFERRAL_REWARD_CREDITS ?? 10)),
+  referralDailyCap: Math.max(0, Number(process.env.REFERRAL_DAILY_CAP ?? 0)),
   maxRegPerIp24h: Number(process.env.MAX_REG_PER_IP_24H ?? 3),
+  internalApiKey: (process.env.INTERNAL_API_KEY || '').trim(),
 };

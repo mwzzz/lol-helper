@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import { AREAS, DEFAULT_AREA_ID, DEFAULT_COUNT } from '../../shared/areas.mjs';
 import {
@@ -18,9 +19,42 @@ function handleRouteError(res, err) {
   });
 }
 
-export function createApiRouter({ lzyumiClient, db, billingService, authSecret, newUserCredits = 10 }) {
+export function createApiRouter({
+  lzyumiClient,
+  db,
+  billingService,
+  authSecret,
+  newUserCredits = 10,
+  referralRewardCredits = 10,
+  internalApiKey = '',
+}) {
   const router = express.Router();
   const requireAuth = createRequireAuth(db, authSecret);
+
+  const requireInternalKey = (req, res, next) => {
+    const expected = String(internalApiKey || '').trim();
+    if (!expected) {
+      return res.status(503).json({
+        ok: false,
+        errorCode: 'INTERNAL_API_DISABLED',
+        message: '内部查询接口未启用（请在 lol-helper .env 中配置 INTERNAL_API_KEY）',
+      });
+    }
+    const provided = String(req.headers?.['x-internal-key'] || '').trim();
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    const providedBuf = Buffer.from(provided, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      return res.status(401).json({
+        ok: false,
+        errorCode: 'INTERNAL_AUTH_FAILED',
+        message: '内部接口鉴权失败',
+      });
+    }
+    return next();
+  };
 
   // Public health & metadata
   router.get('/health', (_req, res) => {
@@ -28,6 +62,7 @@ export function createApiRouter({ lzyumiClient, db, billingService, authSecret, 
       ok: true,
       ...lzyumiClient.getAuthStatus(),
       newUserCredits,
+      referralRewardCredits,
     });
   });
 
@@ -66,11 +101,13 @@ export function createApiRouter({ lzyumiClient, db, billingService, authSecret, 
   // Auth routes
   router.post('/auth/register', (req, res) => {
     try {
-      const { username, password } = req.body || {};
+      const { username, password, refCode, visitorId } = req.body || {};
       const user = billingService.registerUser({
         username,
         password,
         ip: getClientIp(req),
+        visitorId: visitorId || req.headers?.['x-visitor-id'] || '',
+        refCode: refCode || '',
       });
       const token = signToken({ sub: user.id, role: user.role }, authSecret);
       res.json({ ok: true, token, user });
@@ -91,6 +128,8 @@ export function createApiRouter({ lzyumiClient, db, billingService, authSecret, 
   });
 
   router.get('/auth/me', requireAuth, (req, res) => {
+    billingService.backfillVisitorIdIfEmpty(req.user.id, req.headers?.['x-visitor-id'] || '');
+    const inviteCode = billingService.ensureUserInviteCode(req.user.id);
     res.json({
       ok: true,
       user: {
@@ -99,9 +138,21 @@ export function createApiRouter({ lzyumiClient, db, billingService, authSecret, 
         role: req.user.role,
         credits: req.user.credits,
         status: req.user.status,
+        inviteCode,
         createdAt: req.user.created_at,
       },
     });
+  });
+
+  // Referral routes
+  router.get('/referral/me', requireAuth, (req, res) => {
+    try {
+      billingService.backfillVisitorIdIfEmpty(req.user.id, req.headers?.['x-visitor-id'] || '');
+      const info = billingService.getUserReferralInfo(req.user.id);
+      res.json({ ok: true, ...info });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
   });
 
   // Credits & redeem routes
@@ -262,6 +313,14 @@ export function createApiRouter({ lzyumiClient, db, billingService, authSecret, 
     }
   });
 
+  router.get('/admin/referrals', requireAuth, requireAdmin, (_req, res) => {
+    try {
+      res.json({ ok: true, ...billingService.getAdminReferralStats() });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
   router.get('/admin/users', requireAuth, requireAdmin, (req, res) => {
     try {
       const users = billingService.listUsers(req.query.q);
@@ -317,6 +376,38 @@ export function createApiRouter({ lzyumiClient, db, billingService, authSecret, 
     } catch (err) {
       handleRouteError(res, err);
     }
+  });
+
+  // Internal service-to-service routes (for co-located lol-ledger settlement picker).
+  // Protected by X-Internal-Key; bypasses user billing while sharing lzyumiClient token & queue.
+  router.get('/internal/areas', requireInternalKey, (_req, res) => {
+    res.json({
+      ok: true,
+      defaultAreaId: DEFAULT_AREA_ID,
+      areas: AREAS,
+    });
+  });
+
+  router.post('/internal/matches', requireInternalKey, async (req, res) => {
+    const { nickname, areaId, allCount, forceRefresh } = req.body || {};
+    const result = await lzyumiClient.queryPlayerMatchesRaw({
+      nickname,
+      areaId: areaId ?? DEFAULT_AREA_ID,
+      allCount: allCount ?? 10,
+      forceRefresh: Boolean(forceRefresh),
+    });
+    return res.json(result);
+  });
+
+  router.post('/internal/match-detail', requireInternalKey, async (req, res) => {
+    const { openId, gameId, areaId, forceRefresh } = req.body || {};
+    const result = await lzyumiClient.queryMatchDetail({
+      openId,
+      gameId,
+      areaId: areaId ?? DEFAULT_AREA_ID,
+      forceRefresh: Boolean(forceRefresh),
+    });
+    return res.json(result);
   });
 
   return router;

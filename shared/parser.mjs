@@ -583,3 +583,175 @@ export function parseSoloRankHistory(battleInfo) {
   };
 }
 
+/**
+ * Parse raw match list for lol-ledger settlement picker:
+ * keeps ALL matches in reverse-chronological order with custom/remake flags
+ * so the caller can default to 新模式 (五子登科=胜 / 满载SUV=负, excluding 重开局)
+ * and optionally toggle to show all modes.
+ */
+export function parseMatchListForSettle(data) {
+  const list = Array.isArray(data) ? data : [];
+  const matches = [];
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+
+    const rawTitle = String(item.title || '');
+    const titleBeforeBr = stripHtml(rawTitle.split(/<br\s*\/?>/i)[0] || '');
+    const titleClean = stripHtml(rawTitle);
+    const battleTypeClean = stripHtml(item.battleTypeStr || '');
+    const modeText = `${titleClean} ${battleTypeClean}`.trim();
+    const titleTimeRaw = stripHtml(item.titleTime || '');
+    const endType = stripHtml(item.wasSurrenderStr || '');
+
+    const isCustom = modeText.includes('新模式');
+    const isRemake =
+      modeText.includes('重开局') ||
+      titleTimeRaw.includes('重开局') ||
+      endType.includes('重开局');
+
+    let result = null;
+    let modeLabel = '';
+
+    if (isCustom) {
+      if (modeText.includes('五子登科')) {
+        result = 'win';
+        modeLabel = '五子登科';
+      } else if (modeText.includes('满载SUV')) {
+        result = 'loss';
+        modeLabel = '满载SUV';
+      } else {
+        modeLabel = '新模式';
+      }
+    } else {
+      modeLabel = titleBeforeBr.replace(/-?\s*用时\s*[^\s<)）(（]+/, '').trim() || battleTypeClean || '其他模式';
+      const isWinFlag = Number(item.isWin);
+      if (isWinFlag === 1) {
+        result = 'win';
+      } else if (isWinFlag === 2) {
+        result = 'loss';
+      } else if (/胜\s*$/.test(titleTimeRaw)) {
+        result = 'win';
+      } else if (/败\s*$/.test(titleTimeRaw)) {
+        result = 'loss';
+      }
+    }
+
+    const gameId = item.gameId != null ? String(item.gameId).trim() : '';
+    const championId = item.championId != null ? String(item.championId) : '';
+    const championIcon = getChampionIconUrl(championId);
+    const { score, kills, deaths, assists, rawText } = parseScoreKda(item);
+    const role = parseRoleFromTimeText(titleTimeRaw);
+    const roleLabel = normalizeRoleLabel(role);
+    const timeText = parseCleanTimestamp(titleTimeRaw);
+    const durationText = parseDurationText(titleBeforeBr || modeText);
+    const supportsDetail = Boolean(gameId && !gameId.includes('0123456789'));
+
+    matches.push({
+      gameId,
+      isCustom,
+      isRemake,
+      supportsDetail,
+      result,
+      modeLabel,
+      rawModeText: titleBeforeBr || modeText,
+      timeText,
+      durationText,
+      role,
+      roleLabel,
+      endType,
+      championId,
+      championIcon,
+      score,
+      kills,
+      deaths,
+      assists,
+      rawText,
+    });
+  }
+
+  return matches;
+}
+
+/**
+ * Parse findOrderDetailInfoAll resp.data into winner/loser player lists.
+ * Matches vippc.html contract:
+ * - detailInfo.win === 'Win' || detailInfo.win === 'LeaverWin' => winners
+ * - otherwise => losers
+ * - display name prefers nickNameStr (contains full Riot ID with #tag)
+ */
+export function parseMatchDetail(respData, fallbackAreaId = 1) {
+  const data = respData && typeof respData === 'object' ? respData : {};
+  const gameMode = String(data.gameMode || '');
+  const rawList = data.wgBattleDetailInfo;
+  const entries = Array.isArray(rawList)
+    ? rawList
+    : rawList && typeof rawList === 'object'
+      ? Object.values(rawList)
+      : [];
+
+  const winners = [];
+  const losers = [];
+
+  for (const row of entries) {
+    if (!row || typeof row !== 'object') continue;
+    const rawDisplay = stripHtml(row.nickNameStr || '');
+    const rawNick = stripHtml(row.nickName || '');
+    const name = rawDisplay || rawNick;
+    if (!name) continue;
+
+    const winFlag = String(row.win || '');
+    const isWin = winFlag === 'Win' || winFlag === 'LeaverWin';
+    const isLeaver = winFlag === 'LeaverWin' || winFlag === 'LeaverFail';
+    const championId = row.detailChampionId != null ? String(row.detailChampionId) : '';
+    const translateAreaId = Number(row.translateAreaId) || Number(fallbackAreaId) || 1;
+    const scoreNum =
+      row.scoreInfoNum != null && row.scoreInfoNum !== '' && Number.isFinite(Number(row.scoreInfoNum))
+        ? Number(row.scoreInfoNum)
+        : null;
+
+    const playerItem = {
+      name,
+      rawNickName: rawNick,
+      championId,
+      championIcon: getChampionIconUrl(championId),
+      scoreInfo: stripHtml(row.scoreInfo || ''),
+      scoreNum,
+      openId: String(row.openIdNow || ''),
+      areaId: translateAreaId,
+      isMvp: String(row.wasMvp || '') === '1',
+      isSvp: String(row.wasSvp || '') === '1',
+      isLeaver,
+    };
+
+    if (isWin) winners.push(playerItem);
+    else losers.push(playerItem);
+  }
+
+  let winSummary = null;
+  let lossSummary = null;
+  const teamDetails = Array.isArray(data.teamDetails) ? data.teamDetails : [];
+  for (const team of teamDetails) {
+    if (!team || typeof team !== 'object') continue;
+    const summary = {
+      kills: Number(team.totalKills) || 0,
+      deaths: Number(team.totalDeaths) || 0,
+      assists: Number(team.totalAssists) || 0,
+      goldEarned: Number(team.totalGoldEarned) || 0,
+      isSurrender: Number(team.isSurrender) === 1,
+    };
+    if (team.win === 'Win') winSummary = summary;
+    else lossSummary = summary;
+  }
+
+  return {
+    gameMode,
+    winners,
+    losers,
+    teamSummary: {
+      win: winSummary,
+      loss: lossSummary,
+    },
+  };
+}
+
