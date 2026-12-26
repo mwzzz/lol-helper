@@ -288,4 +288,130 @@ describe('billingService 注册送5次、整房原子扣费、退还与卡密', 
     assert.equal(overview.totalUniqueDevices, 3);
     assert.equal(overview.totalUniqueIps, 2);
   });
+
+  it('专属链接邀请注册立送 10 次，同IP/同设备/重复IP均防刷拦截', () => {
+    const { service } = setup({
+      newUserCredits: 10,
+      referralRewardCredits: 10,
+      referralDailyCap: 0,
+      maxRegPerIp24h: 10,
+    });
+
+    const inviter = service.registerUser({
+      username: 'inviter',
+      password: 'password1',
+      ip: '10.0.0.1',
+      visitorId: 'dev-inviter',
+    });
+    assert.equal(inviter.credits, 10);
+    assert.match(inviter.inviteCode, /^[A-Z0-9]{6}$/);
+
+    // 1. Valid referral (different IP & device) -> rewarded +10!
+    const f1 = service.registerUser({
+      username: 'friend1',
+      password: 'password1',
+      ip: '20.0.0.1',
+      visitorId: 'dev-f1',
+      refCode: inviter.inviteCode.toLowerCase(),
+    });
+    assert.equal(f1.credits, 10);
+
+    // 2. Same device as inviter -> rejected (inviter gets +0, friend2 still gets 10)
+    const f2 = service.registerUser({
+      username: 'friend2',
+      password: 'password1',
+      ip: '20.0.0.2',
+      visitorId: 'dev-inviter',
+      refCode: inviter.inviteCode,
+    });
+    assert.equal(f2.credits, 10);
+
+    // 3. Same IP as inviter -> rejected
+    const f3 = service.registerUser({
+      username: 'friend3',
+      password: 'password1',
+      ip: '10.0.0.1',
+      visitorId: 'dev-f3',
+      refCode: inviter.inviteCode,
+    });
+    assert.equal(f3.credits, 10);
+
+    // 4. Duplicate IP already rewarded -> rejected
+    const f4 = service.registerUser({
+      username: 'friend4',
+      password: 'password1',
+      ip: '20.0.0.1',
+      visitorId: 'dev-f4',
+      refCode: inviter.inviteCode,
+    });
+    assert.equal(f4.credits, 10);
+
+    // 5. Duplicate device already rewarded -> rejected
+    const f5 = service.registerUser({
+      username: 'friend5',
+      password: 'password1',
+      ip: '20.0.0.5',
+      visitorId: 'dev-f1',
+      refCode: inviter.inviteCode,
+    });
+    assert.equal(f5.credits, 10);
+
+    // 6. Another distinct friend -> rewarded +10 (no daily cap!)
+    service.registerUser({
+      username: 'friend6',
+      password: 'password1',
+      ip: '20.0.0.6',
+      visitorId: 'dev-f6',
+      refCode: inviter.inviteCode,
+    });
+
+    const myRef = service.getUserReferralInfo(inviter.id);
+    assert.equal(myRef.stats.totalInvited, 6);
+    assert.equal(myRef.stats.rewardedCount, 2);
+    assert.equal(myRef.stats.rejectedCount, 4);
+    assert.equal(myRef.stats.totalRewardCredits, 20);
+
+    const inviterAfter = service.loginUser({ username: 'inviter', password: 'password1' });
+    assert.equal(inviterAfter.credits, 30);
+
+    const adminStats = service.getAdminReferralStats();
+    assert.equal(adminStats.summary.rewardedCount, 2);
+    assert.equal(adminStats.summary.rejectedCount, 4);
+    assert.equal(adminStats.leaderboard.length, 1);
+    assert.equal(adminStats.leaderboard[0].username, 'inviter');
+    assert.equal(adminStats.recentReferrals.length, 6);
+  });
+
+  it('配置 referralDailyCap 时正确限制每日返利人数', () => {
+    const { service } = setup({
+      newUserCredits: 10,
+      referralRewardCredits: 10,
+      referralDailyCap: 1,
+      maxRegPerIp24h: 10,
+    });
+    const inviter = service.registerUser({
+      username: 'cap_inviter',
+      password: 'password1',
+      ip: '10.1.1.1',
+      visitorId: 'dev-cap-inv',
+    });
+    service.registerUser({
+      username: 'cap_f1',
+      password: 'password1',
+      ip: '30.0.0.1',
+      visitorId: 'dev-cap-1',
+      refCode: inviter.inviteCode,
+    });
+    service.registerUser({
+      username: 'cap_f2',
+      password: 'password1',
+      ip: '30.0.0.2',
+      visitorId: 'dev-cap-2',
+      refCode: inviter.inviteCode,
+    });
+    const info = service.getUserReferralInfo(inviter.id);
+    assert.equal(info.stats.rewardedCount, 1);
+    assert.equal(info.stats.rejectedCount, 1);
+    assert.match(info.records[0].rejectReason, /上限/);
+  });
 });

@@ -51,7 +51,7 @@ export default function BridgeHelpModal({ open, onClose, bridgeStatus, onRecheck
           </ol>
 
           <p className="help-tip">
-            小助手仅监听本机 <code>127.0.0.1:29999</code>，只读取房间内玩家游戏 ID，不会修改任何游戏文件或发送任何对局操作。
+            小助手仅监听本机 <code>127.0.0.1:29999</code>，支持一键读取房间玩家 ID 与免费「自动接受对局」，不会修改任何游戏文件。
           </p>
         </div>
 

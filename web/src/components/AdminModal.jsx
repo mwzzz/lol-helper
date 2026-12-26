@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { X, Ticket, Users, BarChart3, Globe, Copy, Check, Ban, PlusCircle } from 'lucide-react';
+import { X, Ticket, Users, BarChart3, Globe, Gift, Copy, Check, Ban, PlusCircle } from 'lucide-react';
 import {
   adjustUserCreditsApi,
   disableAdminCode,
   fetchAdminCodes,
   fetchAdminOverview,
+  fetchAdminReferrals,
   fetchAdminUsers,
   fetchAdminVisits,
   generateAdminCodes,
@@ -27,6 +28,9 @@ export default function AdminModal({ open, onClose, onSelfCreditsChange }) {
 
   // Visits
   const [visitStats, setVisitStats] = useState(null);
+
+  // Referrals
+  const [referralStats, setReferralStats] = useState(null);
 
   // Codes
   const [codes, setCodes] = useState([]);
@@ -79,6 +83,15 @@ export default function AdminModal({ open, onClose, onSelfCreditsChange }) {
     }
   }, []);
 
+  const loadReferrals = useCallback(async () => {
+    try {
+      const res = await fetchAdminReferrals();
+      setReferralStats(res || null);
+    } catch (err) {
+      setError(err?.message || '加载推广统计失败');
+    }
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     setError('');
@@ -86,7 +99,8 @@ export default function AdminModal({ open, onClose, onSelfCreditsChange }) {
     else if (tab === 'users') loadUsers();
     else if (tab === 'overview') loadOverview();
     else if (tab === 'visits') loadVisits();
-  }, [open, tab, loadCodes, loadUsers, loadOverview, loadVisits]);
+    else if (tab === 'referrals') loadReferrals();
+  }, [open, tab, loadCodes, loadUsers, loadOverview, loadVisits, loadReferrals]);
 
   if (!open) return null;
 
@@ -188,6 +202,14 @@ export default function AdminModal({ open, onClose, onSelfCreditsChange }) {
           >
             <Globe size={14} />
             <span>访问统计</span>
+          </button>
+          <button
+            type="button"
+            className={`modal-tab ${tab === 'referrals' ? 'active' : ''}`}
+            onClick={() => setTab('referrals')}
+          >
+            <Gift size={14} />
+            <span>推广统计</span>
           </button>
         </div>
 
@@ -428,6 +450,110 @@ export default function AdminModal({ open, onClose, onSelfCreditsChange }) {
                 {((overview?.totalCreditsRedeemed ?? 0) * 0.1).toFixed(1)}
               </div>
             </div>
+            <div className="overview-card">
+              <div className="overview-label">成功邀请注册人数</div>
+              <div className="overview-val">{overview?.totalReferralRewarded ?? 0}</div>
+              <div className="overview-sub">
+                已发放奖励 +{overview?.totalReferralCredits ?? 0} 次
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'referrals' && (
+          <div className="admin-section">
+            <div className="referral-stats-grid tabular">
+              <div className="referral-stat-card">
+                <div className="overview-label">总推广注册</div>
+                <div className="referral-stat-val">{referralStats?.summary?.totalReferrals ?? 0} 人</div>
+              </div>
+              <div className="referral-stat-card highlight">
+                <div className="overview-label">有效返利 / 拦截</div>
+                <div className="referral-stat-val">
+                  <span className="text-win">{referralStats?.summary?.rewardedCount ?? 0}</span>
+                  <span className="sep"> / </span>
+                  <span className="text-loss">{referralStats?.summary?.rejectedCount ?? 0}</span>
+                </div>
+              </div>
+              <div className="referral-stat-card">
+                <div className="overview-label">累计发放奖励</div>
+                <div className="referral-stat-val text-win">
+                  +{referralStats?.summary?.totalRewardCredits ?? 0} 次
+                </div>
+              </div>
+            </div>
+
+            <div className="rank-history-heading">推广达人排行榜（Top 20）</div>
+            {(referralStats?.leaderboard || []).length === 0 ? (
+              <div className="rank-history-empty">暂无推广数据</div>
+            ) : (
+              <div className="rank-table-wrap">
+                <table className="rank-table tabular">
+                  <thead>
+                    <tr>
+                      <th>排名</th>
+                      <th>邀请人</th>
+                      <th>邀请码</th>
+                      <th>有效 / 总计</th>
+                      <th>拦截</th>
+                      <th>累计奖励</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(referralStats?.leaderboard || []).map((row, idx) => (
+                      <tr key={row.id}>
+                        <td><strong>#{idx + 1}</strong></td>
+                        <td><strong>{row.username}</strong></td>
+                        <td className="mono-cell">{row.inviteCode || '--'}</td>
+                        <td>
+                          <span className="text-win">{row.rewardedCount}</span> / {row.totalInvited}
+                        </td>
+                        <td>{row.rejectedCount}</td>
+                        <td className="text-win">+{row.totalRewardCredits} 次</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="rank-history-heading">最近 50 条推广与风控明细</div>
+            {(referralStats?.recentReferrals || []).length === 0 ? (
+              <div className="rank-history-empty">暂无推广明细</div>
+            ) : (
+              <div className="rank-table-wrap">
+                <table className="rank-table tabular">
+                  <thead>
+                    <tr>
+                      <th>时间</th>
+                      <th>邀请人</th>
+                      <th>新用户</th>
+                      <th>新用户 IP</th>
+                      <th>状态 / 拦截原因</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(referralStats?.recentReferrals || []).map((r) => (
+                      <tr key={r.id}>
+                        <td>{formatTime(r.createdAt)}</td>
+                        <td><strong>{r.inviterName || '--'}</strong></td>
+                        <td>{r.inviteeName || '--'}</td>
+                        <td className="mono-cell">{r.inviteeIp || '--'}</td>
+                        <td>
+                          {r.status === 'rewarded' ? (
+                            <span className="code-status status-active">+{r.rewardCredits} 次</span>
+                          ) : (
+                            <span className="code-status status-disabled">
+                              {r.rejectReason || '未发放'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 

@@ -6,6 +6,7 @@ const AUTHOR_WECHAT = 'mwdec25';
 
 const REASON_LABELS = {
   register_gift: '注册赠送',
+  referral_reward: '邀请奖励',
   query_room: '整房查询',
   query_refund: '异常退还',
   redeem_code: '卡密兑换',

@@ -326,6 +326,204 @@ button.status-pill:hover {
   flex-wrap: wrap;
 }
 
+/* Auto-accept toggle button */
+.btn-auto-accept,
+.btn-honors-toggle {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+  padding-right: 10px;
+}
+
+.btn-auto-accept:hover:not(:disabled),
+.btn-honors-toggle:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  border-color: #94a3b8;
+}
+
+.btn-honors-toggle.is-on {
+  background: #faf5ff;
+  border-color: #c084fc;
+  color: #7e22ce;
+}
+
+.btn-honors-toggle.is-on:hover:not(:disabled) {
+  background: #f3e8ff;
+}
+
+.btn-honors-toggle.is-on .switch-track {
+  background: #9333ea;
+}
+
+.btn-honors-toggle.is-on .switch-thumb {
+  transform: translateX(13px);
+}
+
+/* Honor board strip on PlayerCard */
+.honor-strip {
+  padding: 8px 14px 0;
+}
+
+.honor-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  font-size: 12px;
+}
+
+.honor-tier-unicorn {
+  background: #faf5ff;
+  border-color: #d8b4fe;
+}
+
+.honor-tier-top {
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+.honor-tier-middle {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.honor-tier-low {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.honor-tier-niuma {
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+
+.honor-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.honor-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.honor-fallback-icon {
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.honor-tier-badge {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.honor-rank {
+  font-weight: 700;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--text-secondary);
+}
+
+.honor-score {
+  color: var(--text-secondary);
+}
+
+.honor-score b {
+  color: var(--text);
+  font-weight: 800;
+}
+
+.honor-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.honor-wr {
+  margin-left: 3px;
+  font-weight: 800;
+}
+
+.honor-streak {
+  margin-left: 2px;
+}
+
+.honor-empty {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--border);
+  background: var(--surface-subtle);
+}
+
+.btn-auto-accept.is-on {
+  background: var(--win-soft);
+  border-color: #4ade80;
+  color: #15803d;
+}
+
+.btn-auto-accept.is-on:hover:not(:disabled) {
+  background: #dcfce7;
+}
+
+.switch-track {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: background 0.18s ease;
+  flex-shrink: 0;
+}
+
+.btn-auto-accept.is-on .switch-track {
+  background: var(--win);
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 0.18s ease;
+}
+
+.btn-auto-accept.is-on .switch-thumb {
+  transform: translateX(13px);
+}
+
+.accept-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1714,6 +1912,104 @@ button.status-pill:hover {
 
 .btn-redeem:hover:not(:disabled) {
   background: #fef3c7;
+}
+
+.btn-invite {
+  background: #ecfdf5;
+  border-color: #86efac;
+  color: #15803d;
+}
+
+.btn-invite:hover:not(:disabled) {
+  background: #dcfce7;
+}
+
+.btn-invite-outline {
+  background: var(--win-soft);
+  border-color: var(--win-border);
+  color: #15803d;
+}
+
+.btn-invite-outline:hover:not(:disabled) {
+  background: #dcfce7;
+}
+
+.zero-credits-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.referral-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.referral-stat-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  text-align: center;
+}
+
+.referral-stat-card.highlight {
+  background: var(--win-soft);
+  border-color: var(--win-border);
+}
+
+.referral-stat-val {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text);
+  margin-top: 2px;
+}
+
+.referral-link-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--blue-border);
+  background: var(--blue-soft);
+  margin-bottom: 12px;
+}
+
+.referral-link-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e40af;
+}
+
+.referral-copy-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ref-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+  margin-bottom: 6px;
+}
+
+.ref-list-head .rank-history-heading {
+  margin-bottom: 0;
+}
+
+.ref-list-head .link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .modal-auth {

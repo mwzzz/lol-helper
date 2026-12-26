@@ -32,12 +32,15 @@ function sanitizeUser(row) {
     role: row.role,
     credits: row.credits,
     status: row.status,
+    inviteCode: row.invite_code || '',
     createdAt: row.created_at,
   };
 }
 
 export function createBillingService(db, options = {}) {
   const newUserCredits = Math.max(0, Number(options.newUserCredits ?? 10));
+  const referralRewardCredits = Math.max(0, Number(options.referralRewardCredits ?? 10));
+  const referralDailyCap = Math.max(0, Number(options.referralDailyCap ?? 0));
   const maxRegPerIp24h = Number(options.maxRegPerIp24h ?? 3);
   const roomGraceMs = Number(options.roomGraceMs ?? 5 * 60 * 1000);
   const sessionTtlMs = Number(options.sessionTtlMs ?? 10 * 60 * 1000);
@@ -45,6 +48,35 @@ export function createBillingService(db, options = {}) {
   const nowFn = options.nowFn || (() => Date.now());
 
   const nowIso = (ms = nowFn()) => new Date(ms).toISOString();
+
+  function generateUniqueInviteCode() {
+    const checkStmt = db.prepare('SELECT 1 FROM users WHERE invite_code = ?');
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const bytes = crypto.randomBytes(6);
+      let candidate = '';
+      for (let i = 0; i < 6; i += 1) {
+        candidate += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+      }
+      if (!checkStmt.get(candidate)) return candidate;
+    }
+    throw createHttpError(500, 'INVITE_CODE_GEN_FAILED', '生成邀请码失败，请重试');
+  }
+
+  function ensureUserInviteCode(userId) {
+    const row = db.prepare('SELECT invite_code FROM users WHERE id = ?').get(userId);
+    if (row?.invite_code) return row.invite_code;
+    const code = generateUniqueInviteCode();
+    db.prepare('UPDATE users SET invite_code = ? WHERE id = ?').run(code, userId);
+    return code;
+  }
+
+  function backfillVisitorIdIfEmpty(userId, visitorId) {
+    const clean = String(visitorId || '').trim().slice(0, 64);
+    if (!clean) return;
+    db.prepare(
+      "UPDATE users SET register_visitor_id = ? WHERE id = ? AND (register_visitor_id IS NULL OR register_visitor_id = '')",
+    ).run(clean, userId);
+  }
 
   function insertLog(userId, delta, balanceAfter, reason, refId = null, note = '') {
     db.prepare(
@@ -85,19 +117,20 @@ export function createBillingService(db, options = {}) {
 
     return runInTransaction(db, () => {
       const pwHash = hashPassword(cleanPass);
+      const inviteCode = generateUniqueInviteCode();
       const info = db
         .prepare(
-          `INSERT INTO users (username, username_lower, password_hash, role, credits, status, register_ip, created_at)
-           VALUES (?, ?, ?, 'admin', ?, 'active', 'system', ?)`,
+          `INSERT INTO users (username, username_lower, password_hash, role, credits, status, register_ip, invite_code, created_at)
+           VALUES (?, ?, ?, 'admin', ?, 'active', 'system', ?, ?)`,
         )
-        .run(cleanUser, lower, pwHash, initialCredits, nowIso());
+        .run(cleanUser, lower, pwHash, initialCredits, inviteCode, nowIso());
       const userId = Number(info.lastInsertRowid);
       insertLog(userId, initialCredits, initialCredits, 'admin_init', null, '管理员账号初始化');
       return sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(userId));
     });
   }
 
-  function registerUser({ username, password, ip = '' }) {
+  function registerUser({ username, password, ip = '', visitorId = '', refCode = '' }) {
     const cleanUser = String(username || '').trim();
     const cleanPass = String(password || '');
     if (!USERNAME_RE.test(cleanUser)) {
@@ -115,7 +148,9 @@ export function createBillingService(db, options = {}) {
     if (reservedAdminUser && lower === reservedAdminUser) {
       throw createHttpError(400, 'RESERVED_USERNAME', '该用户名为系统保留账号，请换一个用户名');
     }
-    const cleanIp = String(ip || '').trim();
+    const cleanIp = String(ip || '').trim().slice(0, 64);
+    const cleanVisitorId = String(visitorId || '').trim().slice(0, 64);
+    const cleanRefCode = String(refCode || '').trim().toUpperCase().slice(0, 16);
 
     return runInTransaction(db, () => {
       const exists = db.prepare('SELECT id FROM users WHERE username_lower = ?').get(lower);
@@ -138,12 +173,14 @@ export function createBillingService(db, options = {}) {
       }
 
       const pwHash = hashPassword(cleanPass);
+      const inviteCode = generateUniqueInviteCode();
+      const createdAt = nowIso();
       const info = db
         .prepare(
-          `INSERT INTO users (username, username_lower, password_hash, role, credits, status, register_ip, created_at)
-           VALUES (?, ?, ?, 'user', ?, 'active', ?, ?)`,
+          `INSERT INTO users (username, username_lower, password_hash, role, credits, status, register_ip, register_visitor_id, invite_code, created_at)
+           VALUES (?, ?, ?, 'user', ?, 'active', ?, ?, ?, ?)`,
         )
-        .run(cleanUser, lower, pwHash, newUserCredits, cleanIp, nowIso());
+        .run(cleanUser, lower, pwHash, newUserCredits, cleanIp, cleanVisitorId, inviteCode, createdAt);
       const userId = Number(info.lastInsertRowid);
 
       if (newUserCredits > 0) {
@@ -155,6 +192,83 @@ export function createBillingService(db, options = {}) {
           null,
           `新用户注册赠送 ${newUserCredits} 次`,
         );
+      }
+
+      // Process referral link reward with anti-abuse guards (never blocks registration)
+      if (cleanRefCode) {
+        const inviter = db
+          .prepare("SELECT * FROM users WHERE invite_code = ? AND status = 'active'")
+          .get(cleanRefCode);
+        if (inviter && inviter.id !== userId) {
+          let rejectReason = '';
+
+          if (
+            cleanVisitorId &&
+            inviter.register_visitor_id &&
+            cleanVisitorId === inviter.register_visitor_id
+          ) {
+            rejectReason = '与邀请人同设备，不计返利';
+          } else if (
+            cleanVisitorId &&
+            db
+              .prepare(
+                "SELECT 1 FROM referrals WHERE invitee_visitor_id = ? AND status = 'rewarded' LIMIT 1",
+              )
+              .get(cleanVisitorId)
+          ) {
+            rejectReason = '该设备已触发过邀请返利';
+          } else if (cleanIp && inviter.register_ip && cleanIp === inviter.register_ip) {
+            rejectReason = '与邀请人同IP，不计返利';
+          } else if (
+            cleanIp &&
+            db
+              .prepare("SELECT 1 FROM referrals WHERE invitee_ip = ? AND status = 'rewarded' LIMIT 1")
+              .get(cleanIp)
+          ) {
+            rejectReason = '同IP仅首单计入返利';
+          } else if (referralDailyCap > 0) {
+            const since24h = nowIso(nowFn() - 24 * 3600 * 1000);
+            const cntRow = db
+              .prepare(
+                "SELECT COUNT(*) AS cnt FROM referrals WHERE inviter_id = ? AND status = 'rewarded' AND created_at >= ?",
+              )
+              .get(inviter.id, since24h);
+            if ((cntRow?.cnt || 0) >= referralDailyCap) {
+              rejectReason = `已达当日邀请奖励上限（${referralDailyCap}人）`;
+            }
+          }
+
+          db.prepare('UPDATE users SET referred_by = ? WHERE id = ?').run(inviter.id, userId);
+
+          if (!rejectReason && referralRewardCredits > 0) {
+            db.prepare('UPDATE users SET credits = credits + ? WHERE id = ?').run(
+              referralRewardCredits,
+              inviter.id,
+            );
+            const inviterAfter = db.prepare('SELECT credits FROM users WHERE id = ?').get(inviter.id);
+            insertLog(
+              inviter.id,
+              referralRewardCredits,
+              inviterAfter.credits,
+              'referral_reward',
+              String(userId),
+              `邀请新用户 ${cleanUser} 注册奖励`,
+            );
+            db.prepare(
+              `INSERT INTO referrals (
+                 inviter_id, invitee_id, invite_code, reward_credits, status,
+                 reject_reason, invitee_ip, invitee_visitor_id, created_at
+               ) VALUES (?, ?, ?, ?, 'rewarded', NULL, ?, ?, ?)`,
+            ).run(inviter.id, userId, cleanRefCode, referralRewardCredits, cleanIp, cleanVisitorId, createdAt);
+          } else {
+            db.prepare(
+              `INSERT INTO referrals (
+                 inviter_id, invitee_id, invite_code, reward_credits, status,
+                 reject_reason, invitee_ip, invitee_visitor_id, created_at
+               ) VALUES (?, ?, ?, 0, 'rejected', ?, ?, ?, ?)`,
+            ).run(inviter.id, userId, cleanRefCode, rejectReason || '未发放', cleanIp, cleanVisitorId, createdAt);
+          }
+        }
       }
 
       return sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(userId));
@@ -560,6 +674,12 @@ export function createBillingService(db, options = {}) {
     const newUsers24h =
       db.prepare('SELECT COUNT(*) AS cnt FROM users WHERE created_at >= ?').get(sinceToday)?.cnt || 0;
     const visitSummary = getVisitSummary(sinceToday);
+    const totalReferralRewarded =
+      db.prepare("SELECT COUNT(*) AS cnt FROM referrals WHERE status = 'rewarded'").get()?.cnt || 0;
+    const totalReferralCredits =
+      db
+        .prepare("SELECT COALESCE(SUM(reward_credits), 0) AS s FROM referrals WHERE status = 'rewarded'")
+        .get()?.s || 0;
 
     return {
       totalUsers,
@@ -569,7 +689,101 @@ export function createBillingService(db, options = {}) {
       activeCodes,
       usedCodes,
       totalCreditsRedeemed,
+      totalReferralRewarded,
+      totalReferralCredits,
       ...visitSummary,
+    };
+  }
+
+  function getUserReferralInfo(userId) {
+    const inviteCode = ensureUserInviteCode(userId);
+    const statsRow = db
+      .prepare(
+        `SELECT
+           COUNT(*) AS totalInvited,
+           COALESCE(SUM(CASE WHEN status = 'rewarded' THEN 1 ELSE 0 END), 0) AS rewardedCount,
+           COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejectedCount,
+           COALESCE(SUM(reward_credits), 0) AS totalRewardCredits
+         FROM referrals WHERE inviter_id = ?`,
+      )
+      .get(userId);
+
+    const records = db
+      .prepare(
+        `SELECT r.id, r.reward_credits AS rewardCredits, r.status, r.reject_reason AS rejectReason,
+                r.created_at AS createdAt, u.username AS inviteeName
+         FROM referrals r
+         LEFT JOIN users u ON u.id = r.invitee_id
+         WHERE r.inviter_id = ?
+         ORDER BY r.id DESC LIMIT 50`,
+      )
+      .all(userId);
+
+    return {
+      inviteCode,
+      rewardCredits: referralRewardCredits,
+      dailyCap: referralDailyCap,
+      stats: {
+        totalInvited: statsRow?.totalInvited || 0,
+        rewardedCount: statsRow?.rewardedCount || 0,
+        rejectedCount: statsRow?.rejectedCount || 0,
+        totalRewardCredits: statsRow?.totalRewardCredits || 0,
+      },
+      records,
+    };
+  }
+
+  function getAdminReferralStats() {
+    const summaryRow = db
+      .prepare(
+        `SELECT
+           COUNT(*) AS totalReferrals,
+           COALESCE(SUM(CASE WHEN status = 'rewarded' THEN 1 ELSE 0 END), 0) AS rewardedCount,
+           COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejectedCount,
+           COALESCE(SUM(reward_credits), 0) AS totalRewardCredits
+         FROM referrals`,
+      )
+      .get();
+
+    const leaderboard = db
+      .prepare(
+        `SELECT
+           u.id, u.username, u.invite_code AS inviteCode,
+           COUNT(r.id) AS totalInvited,
+           COALESCE(SUM(CASE WHEN r.status = 'rewarded' THEN 1 ELSE 0 END), 0) AS rewardedCount,
+           COALESCE(SUM(CASE WHEN r.status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejectedCount,
+           COALESCE(SUM(r.reward_credits), 0) AS totalRewardCredits
+         FROM referrals r
+         JOIN users u ON u.id = r.inviter_id
+         GROUP BY r.inviter_id
+         ORDER BY rewardedCount DESC, totalInvited DESC
+         LIMIT 20`,
+      )
+      .all();
+
+    const recentReferrals = db
+      .prepare(
+        `SELECT r.id, r.invite_code AS inviteCode, r.reward_credits AS rewardCredits,
+                r.status, r.reject_reason AS rejectReason, r.invitee_ip AS inviteeIp,
+                r.created_at AS createdAt,
+                iu.username AS inviterName,
+                eu.username AS inviteeName
+         FROM referrals r
+         LEFT JOIN users iu ON iu.id = r.inviter_id
+         LEFT JOIN users eu ON eu.id = r.invitee_id
+         ORDER BY r.id DESC LIMIT 50`,
+      )
+      .all();
+
+    return {
+      summary: {
+        totalReferrals: summaryRow?.totalReferrals || 0,
+        rewardedCount: summaryRow?.rewardedCount || 0,
+        rejectedCount: summaryRow?.rejectedCount || 0,
+        totalRewardCredits: summaryRow?.totalRewardCredits || 0,
+      },
+      leaderboard,
+      recentReferrals,
     };
   }
 
@@ -687,6 +901,10 @@ export function createBillingService(db, options = {}) {
     finishRoomQuery,
     redeemCode,
     getUserCreditLogs,
+    ensureUserInviteCode,
+    backfillVisitorIdIfEmpty,
+    getUserReferralInfo,
+    getAdminReferralStats,
     recordSiteVisit,
     getAdminVisitStats,
     getAdminOverview,

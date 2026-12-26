@@ -2,16 +2,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Info, CheckCircle2, AlertTriangle, Download, CircleHelp } from 'lucide-react';
 import { AREAS, DEFAULT_AREA_ID, DEFAULT_COUNT } from '../../shared/areas.mjs';
 import {
+  captureRefFromUrl,
   checkBackendHealth,
   checkBridgeHealth,
   clearAuthToken,
+  clearSavedRefCode,
   fetchAreas,
   fetchBridgeRoom,
   fetchCurrentUser,
+  fetchHonorsMatch,
   finishRoomQuery,
   getAuthToken,
+  getSavedAutoAccept,
+  getSavedJiguangHonors,
   queryPlayerStats,
   setAuthToken,
+  setBridgeAutoAccept,
+  setSavedAutoAccept,
+  setSavedJiguangHonors,
   startRoomQuery,
   trackSiteVisit,
 } from './api.js';
@@ -24,6 +32,7 @@ import SoloRankModal from './components/SoloRankModal.jsx';
 import AuthModal from './components/AuthModal.jsx';
 import RedeemModal from './components/RedeemModal.jsx';
 import AdminModal from './components/AdminModal.jsx';
+import ReferralModal from './components/ReferralModal.jsx';
 
 function createEmptyTeam(team) {
   return Array.from({ length: 5 }, (_, idx) => ({
@@ -44,7 +53,19 @@ export default function App() {
   const [blueSlots, setBlueSlots] = useState(() => createEmptyTeam('blue'));
   const [redSlots, setRedSlots] = useState(() => createEmptyTeam('red'));
 
-  const [bridgeStatus, setBridgeStatus] = useState({ online: false, lcuConnected: false });
+  const [bridgeStatus, setBridgeStatus] = useState({
+    online: false,
+    lcuConnected: false,
+    autoAcceptSupported: false,
+    acceptedCount: 0,
+    lastAcceptedAt: '',
+  });
+  const [autoAccept, setAutoAccept] = useState(() => getSavedAutoAccept());
+  const [autoAcceptBusy, setAutoAcceptBusy] = useState(false);
+  const [showHonors, setShowHonors] = useState(() => getSavedJiguangHonors());
+  const [honorsLoading, setHonorsLoading] = useState(false);
+  const [honorsMap, setHonorsMap] = useState({});
+  const [honorsMeta, setHonorsMeta] = useState(null);
   const [backendStatus, setBackendStatus] = useState({
     online: true,
     authConfigured: false,
@@ -66,16 +87,76 @@ export default function App() {
   const [authInitialTab, setAuthInitialTab] = useState('login');
   const [redeemOpen, setRedeemOpen] = useState(false);
   const [redeemDepleted, setRedeemDepleted] = useState(false);
+  const [referralOpen, setReferralOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [savedRefCode, setSavedRefCode] = useState('');
 
   const queryRunIdRef = useRef(0);
+  const autoAcceptPrefRef = useRef(autoAccept);
+  const prevBridgeOnlineRef = useRef(false);
+  const prevAcceptedCountRef = useRef(0);
+
+  useEffect(() => {
+    autoAcceptPrefRef.current = autoAccept;
+  }, [autoAccept]);
 
   const refreshStatuses = useCallback(async () => {
     const [bRes, sRes] = await Promise.allSettled([checkBridgeHealth(), checkBackendHealth()]);
     if (bRes.status === 'fulfilled' && bRes.value?.ok) {
-      setBridgeStatus({ online: true, lcuConnected: Boolean(bRes.value.lcuConnected) });
+      const val = bRes.value;
+      const supported = Boolean(val.autoAcceptSupported || typeof val.autoAccept === 'boolean');
+      const remoteEnabled = Boolean(val.autoAccept);
+      const count = Number(val.acceptedCount) || 0;
+      const lastAt = String(val.lastAcceptedAt || '');
+
+      const justCameOnline = !prevBridgeOnlineRef.current;
+      prevBridgeOnlineRef.current = true;
+
+      if (count > prevAcceptedCountRef.current && prevAcceptedCountRef.current >= 0 && count > 0) {
+        if (count !== prevAcceptedCountRef.current) {
+          setBanner({
+            type: 'ok',
+            text: `已自动为你接受对局（${lastAt || '刚刚'}，本次累计 ${count} 次）`,
+          });
+        }
+      }
+      prevAcceptedCountRef.current = count;
+
+      // Sync saved preference to bridge right when bridge comes online
+      if (supported && justCameOnline && autoAcceptPrefRef.current && !remoteEnabled) {
+        setBridgeAutoAccept(true)
+          .then((syncRes) => {
+            setBridgeStatus({
+              online: true,
+              lcuConnected: Boolean(val.lcuConnected),
+              autoAcceptSupported: true,
+              acceptedCount: Number(syncRes?.acceptedCount) || count,
+              lastAcceptedAt: String(syncRes?.lastAcceptedAt || lastAt),
+            });
+          })
+          .catch(() => {});
+      } else if (supported && !justCameOnline && remoteEnabled !== autoAcceptPrefRef.current) {
+        // Keep UI aligned with actual bridge state when toggled externally
+        setAutoAccept(remoteEnabled);
+        setSavedAutoAccept(remoteEnabled);
+      }
+
+      setBridgeStatus({
+        online: true,
+        lcuConnected: Boolean(val.lcuConnected),
+        autoAcceptSupported: supported,
+        acceptedCount: count,
+        lastAcceptedAt: lastAt,
+      });
     } else {
-      setBridgeStatus({ online: false, lcuConnected: false });
+      prevBridgeOnlineRef.current = false;
+      setBridgeStatus({
+        online: false,
+        lcuConnected: false,
+        autoAcceptSupported: false,
+        acceptedCount: 0,
+        lastAcceptedAt: '',
+      });
     }
 
     if (sRes.status === 'fulfilled' && sRes.value?.ok) {
@@ -90,6 +171,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const ref = captureRefFromUrl();
+    if (ref) {
+      setSavedRefCode(ref);
+      if (!getAuthToken()) {
+        setBanner({
+          type: 'ok',
+          text: '你通过好友邀请链接访问，点击右上角注册即送 10 次免费整房查询！',
+        });
+      }
+    }
+
     fetchAreas()
       .then((res) => {
         if (Array.isArray(res?.areas) && res.areas.length > 0) {
@@ -184,6 +276,10 @@ export default function App() {
   const handleAuthSuccess = useCallback(({ token, user: nextUser, isRegister }) => {
     setAuthToken(token);
     setUser(nextUser);
+    if (isRegister) {
+      clearSavedRefCode();
+      setSavedRefCode('');
+    }
     setBanner({
       type: 'ok',
       text: isRegister
@@ -191,6 +287,76 @@ export default function App() {
         : `欢迎回来，${nextUser.username}（剩余 ${nextUser.credits} 次查询）`,
     });
   }, []);
+
+  const syncCurrentUser = useCallback(() => {
+    if (!getAuthToken()) return;
+    fetchCurrentUser()
+      .then((res) => {
+        if (res?.user) setUser(res.user);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleAutoAccept = useCallback(async () => {
+    const next = !autoAccept;
+
+    if (!bridgeStatus.online) {
+      setAutoAccept(next);
+      setSavedAutoAccept(next);
+      setHelpOpen(true);
+      setBanner({
+        type: 'warn',
+        text: next
+          ? '已记住「自动接受对局：开」，请先下载并运行本地小助手（仅 24 KB）后自动生效'
+          : '已关闭「自动接受对局」',
+      });
+      return;
+    }
+
+    if (!bridgeStatus.autoAcceptSupported) {
+      setHelpOpen(true);
+      setBanner({
+        type: 'warn',
+        text: '当前本地小助手版本较旧，不支持自动接受对局，请重新下载新版「LoL自定义战绩助手.exe」覆盖运行',
+      });
+      return;
+    }
+
+    setAutoAcceptBusy(true);
+    try {
+      const res = await setBridgeAutoAccept(next);
+      const actual = Boolean(res?.autoAccept);
+      setAutoAccept(actual);
+      setSavedAutoAccept(actual);
+      setBridgeStatus((prev) => ({
+        ...prev,
+        acceptedCount: Number(res?.acceptedCount) || prev.acceptedCount,
+        lastAcceptedAt: String(res?.lastAcceptedAt || prev.lastAcceptedAt),
+      }));
+      setBanner({
+        type: actual ? 'ok' : 'info',
+        text: actual
+          ? '已开启「自动接受对局」（完全免费）：找到对局后由本地小助手后台秒接，切屏/最小化也生效'
+          : '已关闭「自动接受对局」',
+      });
+    } catch (err) {
+      if (err?.status === 404) {
+        setHelpOpen(true);
+        setBanner({
+          type: 'warn',
+          text: '当前本地小助手版本较旧，请重新下载新版「LoL自定义战绩助手.exe」覆盖运行',
+        });
+      } else {
+        setBridgeStatus((prev) => ({ ...prev, online: false, lcuConnected: false }));
+        setBanner({
+          type: 'warn',
+          text: '无法连接到本地小助手，请确认小助手窗口仍处于开启状态',
+        });
+      }
+    } finally {
+      setAutoAcceptBusy(false);
+    }
+  }, [autoAccept, bridgeStatus.online, bridgeStatus.autoAcceptSupported]);
 
   const handleLogout = useCallback(() => {
     clearAuthToken();
@@ -302,6 +468,44 @@ export default function App() {
     [areaId, allCount, updateSlot],
   );
 
+  const refreshHonorsForNames = useCallback(async (names, forceRefresh = false) => {
+    const clean = Array.from(new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean)));
+    if (!clean.length) return;
+    setHonorsLoading(true);
+    try {
+      const res = await fetchHonorsMatch(clean, forceRefresh);
+      if (res?.enabled && res?.matches) {
+        setHonorsMeta({
+          merchantName: res.merchantName || '极光电竞',
+          scoreName: res.scoreName || '极光分',
+          periodLabel: res.periodLabel || '本赛季',
+          totalRanked: res.totalRanked || 0,
+        });
+        setHonorsMap((prev) => ({ ...prev, ...res.matches }));
+      } else if (res && res.enabled === false && res.error) {
+        setBanner({ type: 'warn', text: res.error });
+      }
+    } catch {
+      // 荣誉榜联动失败不影响正常战绩查询
+    } finally {
+      setHonorsLoading(false);
+    }
+  }, []);
+
+  const handleToggleHonors = useCallback(() => {
+    const next = !showHonors;
+    setShowHonors(next);
+    setSavedJiguangHonors(next);
+    if (next) {
+      const names = [...blueSlots, ...redSlots]
+        .map((s) => s.nickname.trim())
+        .filter(Boolean);
+      if (names.length > 0) {
+        void refreshHonorsForNames(names, false);
+      }
+    }
+  }, [showHonors, blueSlots, redSlots, refreshHonorsForNames]);
+
   const handleRetrySlot = useCallback(
     async (team, idx, forceRefresh = true) => {
       const target = team === 'blue' ? blueSlots[idx] : redSlots[idx];
@@ -346,6 +550,10 @@ export default function App() {
           }
           return;
         }
+      }
+
+      if (showHonors) {
+        void refreshHonorsForNames([cleanName], forceRefresh);
       }
 
       await runSingleQuery(team, idx, cleanName, forceRefresh, sid, null);
@@ -422,6 +630,10 @@ export default function App() {
         ? `已扣除 1 次整房查询（当前剩余 ${session.credits} 次），正在查询 ${tasks.length} 名玩家...`
         : `5 分钟内同房间查询免重复扣费（剩余 ${session.credits} 次），正在刷新...`,
     });
+
+    if (showHonors) {
+      void refreshHonorsForNames(tasks.map((t) => t.nickname), false);
+    }
 
     const runId = queryRunIdRef.current + 1;
     queryRunIdRef.current = runId;
@@ -500,12 +712,19 @@ export default function App() {
           setAuthInitialTab('login');
           setAuthModalOpen(true);
         }}
+        onOpenReferral={() => setReferralOpen(true)}
         onOpenRedeem={() => {
           setRedeemDepleted(Boolean(user && user.credits <= 0));
           setRedeemOpen(true);
         }}
         onOpenAdmin={() => setAdminOpen(true)}
         onLogout={handleLogout}
+        autoAccept={autoAccept}
+        autoAcceptBusy={autoAcceptBusy}
+        onToggleAutoAccept={handleToggleAutoAccept}
+        showHonors={showHonors}
+        honorsLoading={honorsLoading}
+        onToggleHonors={handleToggleHonors}
       />
 
       <main className="main-container">
@@ -517,16 +736,25 @@ export default function App() {
                 你的查询次数已用完！请联系作者微信 <strong>mwdec25</strong> 购买卡密充值后继续查询。
               </span>
             </div>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => {
-                setRedeemDepleted(true);
-                setRedeemOpen(true);
-              }}
-            >
-              立即充值 / 查看微信
-            </button>
+            <div className="zero-credits-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-invite"
+                onClick={() => setReferralOpen(true)}
+              >
+                邀请好友免费赚10次
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  setRedeemDepleted(true);
+                  setRedeemOpen(true);
+                }}
+              >
+                立即充值 / 查看微信
+              </button>
+            </div>
           </section>
         )}
 
@@ -539,7 +767,7 @@ export default function App() {
                   未检测到本地小助手 — 请先下载并运行（仅约 30 KB，1 秒下完）
                 </div>
                 <div className="helper-callout-desc">
-                  双击运行后会自动打开本网页，即可一键识别游戏房间 10 人 ID；若 Windows 弹出保护提示，点
+                  双击运行后会自动打开本网页，支持一键识别房间 10 人 ID 和免费「自动接受对局」；若 Windows 弹出保护提示，点
                   <strong>「更多信息 → 仍要运行」</strong>即可。
                 </div>
               </div>
@@ -582,6 +810,9 @@ export default function App() {
             title="蓝方阵营"
             slots={blueSlots}
             allCount={allCount}
+            showHonors={showHonors}
+            honorsMap={honorsMap}
+            honorsMeta={honorsMeta}
             onNicknameChange={handleNicknameChange}
             onClearSlot={handleClearSlot}
             onRetrySlot={handleRetrySlot}
@@ -592,6 +823,9 @@ export default function App() {
             title="红方阵营"
             slots={redSlots}
             allCount={allCount}
+            showHonors={showHonors}
+            honorsMap={honorsMap}
+            honorsMeta={honorsMeta}
             onNicknameChange={handleNicknameChange}
             onClearSlot={handleClearSlot}
             onRetrySlot={handleRetrySlot}
@@ -626,8 +860,16 @@ export default function App() {
         open={authModalOpen}
         initialTab={authInitialTab}
         newUserCredits={backendStatus.newUserCredits}
+        savedRefCode={savedRefCode}
         onClose={() => setAuthModalOpen(false)}
         onSuccess={handleAuthSuccess}
+      />
+
+      <ReferralModal
+        open={referralOpen}
+        user={user}
+        onClose={() => setReferralOpen(false)}
+        onCreditsSync={syncCurrentUser}
       />
 
       <RedeemModal

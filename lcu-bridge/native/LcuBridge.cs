@@ -43,6 +43,12 @@ namespace LolHelperBridge
         private static bool _noOpen;
         private static int _port = DefaultPort;
 
+        private static volatile bool _autoAccept;
+        private static int _acceptedCount;
+        private static string _lastAcceptedAt = "";
+        private static readonly object _stateLock = new object();
+        private static LcuCreds _cachedCreds;
+
         private static readonly Dictionary<string, string> PhaseLabels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { "None", "大厅空闲" },
@@ -143,9 +149,14 @@ namespace LolHelperBridge
             Console.WriteLine("  LoL 自定义战绩助手 - 本地 LCU 小助手已启动");
             Console.WriteLine("  监听地址: http://127.0.0.1:" + _port);
             Console.WriteLine("  网页地址: " + _openUrl);
-            Console.WriteLine("  提示: 查战绩期间请保持本窗口开启（最小化即可）");
+            Console.WriteLine("  功能: 房间 10 人识别 / 自动接受对局（网页开关控制）");
+            Console.WriteLine("  提示: 查战绩或自动接受期间请保持本窗口开启（最小化即可）");
             Console.WriteLine("  关闭本窗口即可退出");
             Console.WriteLine("====================================================");
+
+            Thread worker = new Thread(AutoAcceptLoop);
+            worker.IsBackground = true;
+            worker.Start();
 
             if (!_noOpen)
             {
@@ -182,6 +193,107 @@ namespace LolHelperBridge
             }
         }
 
+        private static void AutoAcceptLoop()
+        {
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            while (true)
+            {
+                try
+                {
+                    if (!_autoAccept)
+                    {
+                        Thread.Sleep(500);
+                        continue;
+                    }
+
+                    LcuCreds creds = _cachedCreds;
+                    if (creds == null)
+                    {
+                        creds = DiscoverLcuCredentials();
+                        _cachedCreds = creds;
+                    }
+
+                    if (creds == null)
+                    {
+                        Thread.Sleep(1500);
+                        continue;
+                    }
+
+                    string rawPhase;
+                    try
+                    {
+                        rawPhase = LcuRequest(creds, "/lol-gameflow/v1/gameflow-phase", 2000);
+                    }
+                    catch
+                    {
+                        _cachedCreds = null;
+                        Thread.Sleep(1500);
+                        continue;
+                    }
+
+                    string phase = (rawPhase ?? "None").Trim().Trim('"');
+                    if (string.Equals(phase, "ReadyCheck", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool shouldAccept = true;
+                        Dictionary<string, object> rc = LcuRequestJson(creds, "/lol-matchmaking/v1/ready-check", ser) as Dictionary<string, object>;
+                        if (rc != null)
+                        {
+                            string resp = GetStr(rc, "playerResponse");
+                            if (string.Equals(resp, "Accepted", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(resp, "Declined", StringComparison.OrdinalIgnoreCase))
+                            {
+                                shouldAccept = false;
+                            }
+                        }
+
+                        if (shouldAccept && _autoAccept)
+                        {
+                            try
+                            {
+                                LcuPost(creds, "/lol-matchmaking/v1/ready-check/accept", 3000);
+                                string nowText;
+                                int count;
+                                lock (_stateLock)
+                                {
+                                    _acceptedCount += 1;
+                                    count = _acceptedCount;
+                                    nowText = DateTime.Now.ToString("HH:mm:ss");
+                                    _lastAcceptedAt = nowText;
+                                }
+                                Console.WriteLine("[自动接受] " + nowText + " 已自动接受对局（本次运行第 " + count + " 次）");
+                                Thread.Sleep(1500);
+                                continue;
+                            }
+                            catch
+                            {
+                                // ReadyCheck may have already ended or been accepted
+                            }
+                        }
+                    }
+
+                    Thread.Sleep(800);
+                }
+                catch
+                {
+                    Thread.Sleep(1000);
+                }
+            }
+        }
+
+        private static Dictionary<string, object> BuildAutoAcceptPayload()
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            lock (_stateLock)
+            {
+                payload["ok"] = true;
+                payload["autoAcceptSupported"] = true;
+                payload["autoAccept"] = _autoAccept;
+                payload["acceptedCount"] = _acceptedCount;
+                payload["lastAcceptedAt"] = _lastAcceptedAt ?? "";
+            }
+            return payload;
+        }
+
         private static void HandleClient(object state)
         {
             TcpClient client = (TcpClient)state;
@@ -194,11 +306,30 @@ namespace LolHelperBridge
                     string requestLine = ReadLineAscii(stream);
                     if (string.IsNullOrEmpty(requestLine)) return;
 
-                    // Drain remaining headers
+                    int contentLength = 0;
                     while (true)
                     {
                         string header = ReadLineAscii(stream);
                         if (string.IsNullOrEmpty(header)) break;
+                        int colonIdx = header.IndexOf(':');
+                        if (colonIdx > 0)
+                        {
+                            string hName = header.Substring(0, colonIdx).Trim();
+                            if (string.Equals(hName, "Content-Length", StringComparison.OrdinalIgnoreCase))
+                            {
+                                int len;
+                                if (int.TryParse(header.Substring(colonIdx + 1).Trim(), out len) && len > 0 && len <= 65536)
+                                {
+                                    contentLength = len;
+                                }
+                            }
+                        }
+                    }
+
+                    string body = "";
+                    if (contentLength > 0)
+                    {
+                        body = ReadExactUtf8(stream, contentLength);
                     }
 
                     string[] parts = requestLine.Split(' ');
@@ -212,6 +343,7 @@ namespace LolHelperBridge
                     string rawPath = parts[1];
                     int qIdx = rawPath.IndexOf('?');
                     string path = qIdx >= 0 ? rawPath.Substring(0, qIdx) : rawPath;
+                    string query = qIdx >= 0 ? rawPath.Substring(qIdx + 1) : "";
 
                     if (method == "OPTIONS")
                     {
@@ -231,20 +363,68 @@ namespace LolHelperBridge
                             {
                                 LcuRequest(creds, "/lol-gameflow/v1/gameflow-phase", 2000);
                                 connected = true;
+                                _cachedCreds = creds;
                             }
                             catch
                             {
                                 connected = false;
+                                _cachedCreds = null;
                             }
                         }
+                        else
+                        {
+                            _cachedCreds = null;
+                        }
 
-                        Dictionary<string, object> payload = new Dictionary<string, object>();
-                        payload["ok"] = true;
+                        Dictionary<string, object> payload = BuildAutoAcceptPayload();
                         payload["service"] = "lcu-bridge-native";
-                        payload["version"] = "2.0.0";
+                        payload["version"] = "2.1.0";
                         payload["lcuConnected"] = connected;
                         WriteResponse(stream, 200, "OK", ser.Serialize(payload));
                         return;
+                    }
+
+                    if (path == "/auto-accept")
+                    {
+                        if (method == "GET")
+                        {
+                            if (!string.IsNullOrEmpty(query))
+                            {
+                                string enabledParam = GetQueryParam(query, "enabled");
+                                if (enabledParam == "1" || string.Equals(enabledParam, "true", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    SetAutoAccept(true);
+                                }
+                                else if (enabledParam == "0" || string.Equals(enabledParam, "false", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    SetAutoAccept(false);
+                                }
+                            }
+                            WriteResponse(stream, 200, "OK", ser.Serialize(BuildAutoAcceptPayload()));
+                            return;
+                        }
+
+                        if (method == "POST")
+                        {
+                            bool nextEnabled = _autoAccept;
+                            if (!string.IsNullOrEmpty(body))
+                            {
+                                try
+                                {
+                                    Dictionary<string, object> reqBody = ser.DeserializeObject(body) as Dictionary<string, object>;
+                                    if (reqBody != null && reqBody.ContainsKey("enabled"))
+                                    {
+                                        nextEnabled = GetBool(reqBody, "enabled");
+                                    }
+                                }
+                                catch
+                                {
+                                }
+                            }
+                            SetAutoAccept(nextEnabled);
+                            WriteResponse(stream, 200, "OK", ser.Serialize(BuildAutoAcceptPayload()));
+                            return;
+                        }
                     }
 
                     if (method == "GET" && path == "/room")
@@ -309,12 +489,51 @@ namespace LolHelperBridge
             return Encoding.ASCII.GetString(bytes.ToArray());
         }
 
+        private static void SetAutoAccept(bool enabled)
+        {
+            bool changed = (_autoAccept != enabled);
+            _autoAccept = enabled;
+            if (changed)
+            {
+                Console.WriteLine("[自动接受] " + DateTime.Now.ToString("HH:mm:ss") + (enabled ? " 已开启（找到对局后立即自动接受）" : " 已关闭"));
+            }
+        }
+
+        private static string ReadExactUtf8(NetworkStream stream, int length)
+        {
+            byte[] buf = new byte[length];
+            int total = 0;
+            while (total < length)
+            {
+                int read = stream.Read(buf, total, length - total);
+                if (read <= 0) break;
+                total += read;
+            }
+            return Encoding.UTF8.GetString(buf, 0, total);
+        }
+
+        private static string GetQueryParam(string query, string key)
+        {
+            string[] pairs = query.Split('&');
+            foreach (string pair in pairs)
+            {
+                int eq = pair.IndexOf('=');
+                if (eq <= 0) continue;
+                string k = Uri.UnescapeDataString(pair.Substring(0, eq));
+                if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Uri.UnescapeDataString(pair.Substring(eq + 1));
+                }
+            }
+            return "";
+        }
+
         private static void WriteOptionsResponse(NetworkStream stream)
         {
             StringBuilder sb = new StringBuilder();
             sb.Append("HTTP/1.1 204 No Content\r\n");
             sb.Append("Access-Control-Allow-Origin: *\r\n");
-            sb.Append("Access-Control-Allow-Methods: GET, OPTIONS\r\n");
+            sb.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
             sb.Append("Access-Control-Allow-Headers: Content-Type\r\n");
             sb.Append("Access-Control-Allow-Private-Network: true\r\n");
             sb.Append("Cache-Control: no-store\r\n");
@@ -331,7 +550,7 @@ namespace LolHelperBridge
             sb.Append("Content-Type: application/json; charset=utf-8\r\n");
             sb.Append("Content-Length: ").Append(bodyBytes.Length).Append("\r\n");
             sb.Append("Access-Control-Allow-Origin: *\r\n");
-            sb.Append("Access-Control-Allow-Methods: GET, OPTIONS\r\n");
+            sb.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
             sb.Append("Access-Control-Allow-Headers: Content-Type\r\n");
             sb.Append("Access-Control-Allow-Private-Network: true\r\n");
             sb.Append("Cache-Control: no-store\r\n");
@@ -653,6 +872,27 @@ namespace LolHelperBridge
             catch
             {
                 return "";
+            }
+        }
+
+        private static string LcuPost(LcuCreds creds, string endpoint, int timeoutMs)
+        {
+            string url = "https://127.0.0.1:" + creds.Port + endpoint;
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "POST";
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.ContentLength = 0;
+            req.Accept = "application/json";
+            req.Proxy = null;
+            string auth = Convert.ToBase64String(Encoding.ASCII.GetBytes("riot:" + creds.Password));
+            req.Headers["Authorization"] = "Basic " + auth;
+
+            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            using (Stream s = resp.GetResponseStream())
+            using (StreamReader sr = new StreamReader(s, Encoding.UTF8))
+            {
+                return sr.ReadToEnd();
             }
         }
 

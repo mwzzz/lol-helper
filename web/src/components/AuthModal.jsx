@@ -2,7 +2,14 @@ import React, { useState } from 'react';
 import { X, Gift, LogIn, UserPlus } from 'lucide-react';
 import { loginAccount, registerAccount } from '../api.js';
 
-export default function AuthModal({ open, initialTab = 'login', newUserCredits = 10, onClose, onSuccess }) {
+export default function AuthModal({
+  open,
+  initialTab = 'login',
+  newUserCredits = 10,
+  savedRefCode = '',
+  onClose,
+  onSuccess,
+}) {
   const [tab, setTab] = useState(initialTab);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -36,7 +43,7 @@ export default function AuthModal({ open, initialTab = 'login', newUserCredits =
     try {
       const res =
         tab === 'register'
-          ? await registerAccount({ username: cleanUser, password })
+          ? await registerAccount({ username: cleanUser, password, refCode: savedRefCode })
           : await loginAccount({ username: cleanUser, password });
 
       if (res?.token && res?.user) {
@@ -84,7 +91,10 @@ export default function AuthModal({ open, initialTab = 'login', newUserCredits =
         {tab === 'register' && (
           <div className="gift-banner">
             <Gift size={15} />
-            <span>新用户注册即送 <strong>{newUserCredits} 次</strong>免费整房查询</span>
+            <span>
+              {savedRefCode ? '通过好友邀请链接注册 · ' : '新用户注册即送 '}
+              <strong>{newUserCredits} 次</strong>免费整房查询
+            </span>
           </div>
         )}
 

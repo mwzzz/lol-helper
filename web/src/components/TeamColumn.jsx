@@ -1,4 +1,5 @@
 import React from 'react';
+import { normalizeHonorKey } from '../api.js';
 import PlayerCard from './PlayerCard.jsx';
 
 export default function TeamColumn({
@@ -6,6 +7,9 @@ export default function TeamColumn({
   title,
   slots,
   allCount,
+  showHonors = false,
+  honorsMap = null,
+  honorsMeta = null,
   onNicknameChange,
   onClearSlot,
   onRetrySlot,
@@ -24,19 +28,27 @@ export default function TeamColumn({
       </div>
 
       <div className="team-cards">
-        {slots.map((slot, idx) => (
-          <PlayerCard
-            key={slot.id}
-            team={team}
-            slotIndex={idx}
-            slot={slot}
-            allCount={allCount}
-            onNicknameChange={(val) => onNicknameChange(team, idx, val)}
-            onClearSlot={() => onClearSlot(team, idx)}
-            onRetrySlot={(force) => onRetrySlot(team, idx, force)}
-            onOpenRankModal={onOpenRankModal}
-          />
-        ))}
+        {slots.map((slot, idx) => {
+          const key = normalizeHonorKey(slot.nickname);
+          const hasEntry = Boolean(showHonors && honorsMap && key && key in honorsMap);
+          const honorEntry = hasEntry ? honorsMap[key] : undefined;
+          return (
+            <PlayerCard
+              key={slot.id}
+              team={team}
+              slotIndex={idx}
+              slot={slot}
+              allCount={allCount}
+              showHonors={showHonors}
+              honorEntry={honorEntry}
+              honorsMeta={honorsMeta}
+              onNicknameChange={(val) => onNicknameChange(team, idx, val)}
+              onClearSlot={() => onClearSlot(team, idx)}
+              onRetrySlot={(force) => onRetrySlot(team, idx, force)}
+              onOpenRankModal={onOpenRankModal}
+            />
+          );
+        })}
       </div>
     </section>
   );

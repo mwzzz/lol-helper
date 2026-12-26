@@ -5,6 +5,7 @@ import {
   parseLockfileContent,
   parseProcessCommandLine,
   parseUxLogContent,
+  shouldAcceptReadyCheck,
 } from '../lcu-bridge/src/lcu.mjs';
 
 describe('lcu-bridge 解析与多阶段提取', () => {
@@ -114,5 +115,14 @@ describe('lcu-bridge 解析与多阶段提取', () => {
     assert.equal(res.phaseLabel, '游戏加载/对局中');
     assert.equal(res.blueTeam[0].nickname, '蓝上#111');
     assert.equal(res.redTeam[0].nickname, '红上#222');
+  });
+
+  it('shouldAcceptReadyCheck 仅在 ReadyCheck 且未响应时触发接受', () => {
+    assert.equal(shouldAcceptReadyCheck('ReadyCheck', { playerResponse: 'None' }), true);
+    assert.equal(shouldAcceptReadyCheck('"ReadyCheck"', null), true);
+    assert.equal(shouldAcceptReadyCheck('ReadyCheck', { playerResponse: 'Accepted' }), false);
+    assert.equal(shouldAcceptReadyCheck('ReadyCheck', { playerResponse: 'Declined' }), false);
+    assert.equal(shouldAcceptReadyCheck('Lobby', { playerResponse: 'None' }), false);
+    assert.equal(shouldAcceptReadyCheck('InProgress', null), false);
   });
 });

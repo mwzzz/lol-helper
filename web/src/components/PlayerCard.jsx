@@ -25,6 +25,9 @@ export default function PlayerCard({
   slotIndex,
   slot,
   allCount,
+  showHonors = false,
+  honorEntry,
+  honorsMeta = null,
   onNicknameChange,
   onClearSlot,
   onRetrySlot,
@@ -102,6 +105,65 @@ export default function PlayerCard({
           )}
         </div>
       </div>
+
+      {showHonors && hasName && honorEntry !== undefined && (
+        <div className="honor-strip">
+          {honorEntry ? (
+            <div
+              className={`honor-card ${honorEntry.isRanked ? `honor-tier-${honorEntry.tier}` : 'honor-tier-unranked'}`}
+              title={
+                honorEntry.isRanked
+                  ? `极光电竞荣誉榜 #${honorEntry.rank} · ${honorEntry.tierLabel} · ${honorsMeta?.scoreName || '极光分'} ${honorEntry.score}`
+                  : `极光电竞荣誉榜 · 定级中（已打 ${honorEntry.games}/${honorEntry.minGames} 局）`
+              }
+            >
+              <div className="honor-main">
+                {honorEntry.tierIcon ? (
+                  <img
+                    src={honorEntry.tierIcon}
+                    alt={honorEntry.tierLabel}
+                    className="honor-icon"
+                    loading="lazy"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                ) : (
+                  <Trophy size={13} className="honor-fallback-icon" />
+                )}
+                <span className="honor-tier-badge">
+                  {honorEntry.isRanked ? honorEntry.tierLabel : `定级 ${honorEntry.games}/${honorEntry.minGames}`}
+                </span>
+                {honorEntry.isRanked && honorEntry.rank != null && (
+                  <span className="honor-rank tabular">#{honorEntry.rank}</span>
+                )}
+                <span className="honor-score tabular">
+                  {honorsMeta?.scoreName || '极光分'} <b>{honorEntry.score}</b>
+                </span>
+              </div>
+              <div className="honor-stats tabular">
+                <span className="text-win">{honorEntry.wins}胜</span>
+                <span className="sep">·</span>
+                <span className="text-loss">{honorEntry.losses}负</span>
+                <span className={`honor-wr ${getWinRateClass(honorEntry.winRate)}`}>
+                  {Number(honorEntry.winRate).toFixed(1)}%
+                </span>
+                {Math.abs(honorEntry.currentStreak) >= 2 && (
+                  <span
+                    className={`streak-badge honor-streak ${
+                      honorEntry.currentStreak > 0 ? 'streak-win' : 'streak-loss'
+                    }`}
+                  >
+                    {Math.abs(honorEntry.currentStreak)}连{honorEntry.currentStreak > 0 ? '胜' : '败'}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="honor-empty">极光荣誉榜：暂无内战记录</div>
+          )}
+        </div>
+      )}
 
       {slot.status === 'idle' && (
         <div className="player-placeholder">

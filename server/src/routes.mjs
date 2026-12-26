@@ -21,6 +21,7 @@ function handleRouteError(res, err) {
 
 export function createApiRouter({
   lzyumiClient,
+  honorsService = null,
   db,
   billingService,
   authSecret,
@@ -405,6 +406,23 @@ export function createApiRouter({
       openId,
       gameId,
       areaId: areaId ?? DEFAULT_AREA_ID,
+      forceRefresh: Boolean(forceRefresh),
+    });
+    return res.json(result);
+  });
+
+  // Public read-only linkage: match current room nicknames against Jiguang esports honors board.
+  // Free (does not deduct query credits), cached server-side for 60s, exposes zero sensitive data.
+  router.post('/honors/match', async (req, res) => {
+    if (!honorsService) {
+      return res.json({
+        ok: true,
+        enabled: false,
+        matches: {},
+      });
+    }
+    const { nicknames, forceRefresh } = req.body || {};
+    const result = await honorsService.matchPlayers(nicknames, {
       forceRefresh: Boolean(forceRefresh),
     });
     return res.json(result);

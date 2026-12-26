@@ -7,9 +7,12 @@ import {
   CircleHelp,
   RefreshCw,
   User,
+  Gift,
   Ticket,
   ShieldCheck,
   LogOut,
+  Zap,
+  Trophy,
 } from 'lucide-react';
 
 const COUNT_OPTIONS = [20, 50, 100];
@@ -34,9 +37,16 @@ export default function TopBar({
   user,
   newUserCredits = 10,
   onOpenAuth,
+  onOpenReferral,
   onOpenRedeem,
   onOpenAdmin,
   onLogout,
+  autoAccept,
+  autoAcceptBusy,
+  onToggleAutoAccept,
+  showHonors,
+  honorsLoading,
+  onToggleHonors,
 }) {
   return (
     <header className="topbar">
@@ -99,6 +109,15 @@ export default function TopBar({
                   <span className="user-name">{user.username}</span>
                   <span className="user-credits">剩余 {user.credits} 次</span>
                 </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-invite"
+                  onClick={onOpenReferral}
+                  title="邀请好友注册，每成功 1 人送 10 次"
+                >
+                  <Gift size={13} />
+                  <span>邀请送10次</span>
+                </button>
                 <button
                   type="button"
                   className="btn btn-sm btn-redeem"
@@ -175,6 +194,43 @@ export default function TopBar({
           </div>
 
           <div className="action-group">
+            <button
+              type="button"
+              className={`btn btn-honors-toggle ${showHonors ? 'is-on' : ''}`}
+              onClick={onToggleHonors}
+              disabled={honorsLoading}
+              role="switch"
+              aria-checked={showHonors}
+              title="免费功能：联动极光电竞荣誉榜，在玩家卡片上同时展示极光分、马匹徽章、排名与内战战绩"
+            >
+              <Trophy size={15} />
+              <span>极光荣誉榜</span>
+              <span className="switch-track" aria-hidden="true">
+                <span className="switch-thumb" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`btn btn-auto-accept ${autoAccept ? 'is-on' : ''}`}
+              onClick={onToggleAutoAccept}
+              disabled={autoAcceptBusy}
+              role="switch"
+              aria-checked={autoAccept}
+              title="免费功能：开启后由本地小助手后台秒接对局（最小化/切屏也生效）"
+            >
+              <Zap size={15} />
+              <span>自动接受对局</span>
+              <span className="switch-track" aria-hidden="true">
+                <span className="switch-thumb" />
+              </span>
+              {bridgeStatus.online && bridgeStatus.acceptedCount > 0 && (
+                <span className="accept-count-badge tabular" title={`最近接受：${bridgeStatus.lastAcceptedAt || ''}`}>
+                  {bridgeStatus.acceptedCount}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               className="btn btn-primary-outline"

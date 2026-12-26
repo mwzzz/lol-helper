@@ -312,20 +312,34 @@ export async function discoverLcuCredentials({ lockfilePath } = {}) {
   return null;
 }
 
-export function lcuRequest(creds, endpoint, timeoutMs = 4000) {
+export function shouldAcceptReadyCheck(phase, readyCheck) {
+  const cleanPhase = String(phase || '').replace(/^"|"$/g, '').trim();
+  if (cleanPhase.toLowerCase() !== 'readycheck') return false;
+  if (readyCheck && typeof readyCheck === 'object') {
+    const resp = String(readyCheck.playerResponse || '').trim().toLowerCase();
+    if (resp === 'accepted' || resp === 'declined') return false;
+  }
+  return true;
+}
+
+export function lcuRequest(creds, endpoint, timeoutMs = 4000, method = 'GET') {
   return new Promise((resolve, reject) => {
     const auth = Buffer.from(`riot:${creds.password}`).toString('base64');
+    const headers = {
+      Authorization: `Basic ${auth}`,
+      Accept: 'application/json',
+    };
+    if (method === 'POST') {
+      headers['Content-Length'] = 0;
+    }
     const req = https.request(
       {
         hostname: '127.0.0.1',
         port: creds.port,
         path: endpoint,
-        method: 'GET',
+        method,
         rejectUnauthorized: false,
-        headers: {
-          Authorization: `Basic ${auth}`,
-          Accept: 'application/json',
-        },
+        headers,
         timeout: timeoutMs,
       },
       (res) => {

@@ -6,6 +6,7 @@ import { config } from './config.mjs';
 import { createDatabase } from './db.mjs';
 import { createBillingService } from './billingService.mjs';
 import { LzyumiClient } from './lzyumiClient.mjs';
+import { createHonorsService } from './honorsService.mjs';
 import { createApiRouter } from './routes.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -51,10 +52,16 @@ const lzyumiClient = new LzyumiClient({
   timeoutMs: config.requestTimeoutMs,
 });
 
+const honorsService = createHonorsService({
+  honorsUrl: config.jiguangHonorsUrl,
+  iconBaseUrl: config.jiguangHonorsIconBase,
+});
+
 app.use(
   '/api',
   createApiRouter({
     lzyumiClient,
+    honorsService,
     db,
     billingService,
     authSecret: config.authSecret,

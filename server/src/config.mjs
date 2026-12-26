@@ -60,4 +60,10 @@ export const config = {
   referralDailyCap: Math.max(0, Number(process.env.REFERRAL_DAILY_CAP ?? 0)),
   maxRegPerIp24h: Number(process.env.MAX_REG_PER_IP_24H ?? 3),
   internalApiKey: (process.env.INTERNAL_API_KEY || '').trim(),
+  jiguangHonorsUrl: (
+    process.env.JIGUANG_HONORS_URL || 'https://lol.mwdec25.cn/api/v1/public/honors'
+  ).trim(),
+  jiguangHonorsIconBase: (
+    process.env.JIGUANG_HONORS_ICON_BASE || 'https://jg.mwdec25.cn'
+  ).trim().replace(/\/+$/, ''),
 };
