@@ -359,6 +359,114 @@ button.status-pill:hover {
   transform: translateX(13px);
 }
 
+.btn-honors-query {
+  background: #7e22ce;
+  border-color: #7e22ce;
+  color: #fff;
+}
+
+.btn-honors-query:hover:not(:disabled) {
+  background: #6b21a8;
+  border-color: #6b21a8;
+}
+
+/* Honors-only panel on PlayerCard */
+.card-honors-mode {
+  border-color: #e9d5ff;
+}
+
+.honor-only-panel {
+  min-height: 54px;
+}
+
+.honor-only-body {
+  margin: 10px 14px 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.honor-only-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.honor-icon-lg {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.honor-tier-badge-lg {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.honor-score-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.honor-score-pill b {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.honor-stats-row {
+  padding-top: 2px;
+}
+
+.honor-streak-inline {
+  margin-left: 0;
+}
+
+.honor-only-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding-top: 6px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.1);
+}
+
+.honor-meta-section {
+  padding: 0 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.honor-meta-state {
+  padding-top: 2px;
+}
+
+.honor-meta-caption {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 /* Honor board strip on PlayerCard */
 .honor-strip {
   padding: 8px 14px 0;

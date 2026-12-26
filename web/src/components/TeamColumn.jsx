@@ -8,6 +8,7 @@ export default function TeamColumn({
   slots,
   allCount,
   showHonors = false,
+  honorsLoading = false,
   honorsMap = null,
   honorsMeta = null,
   onNicknameChange,
@@ -40,6 +41,7 @@ export default function TeamColumn({
               slot={slot}
               allCount={allCount}
               showHonors={showHonors}
+              honorsLoading={honorsLoading}
               honorEntry={honorEntry}
               honorsMeta={honorsMeta}
               onNicknameChange={(val) => onNicknameChange(team, idx, val)}

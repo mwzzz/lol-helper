@@ -257,21 +257,35 @@ export default function App() {
     setBanner(null);
   }, []);
 
-  const handleImportLines = useCallback((lines) => {
-    const nextBlue = createEmptyTeam('blue');
-    const nextRed = createEmptyTeam('red');
-    lines.slice(0, 10).forEach((name, i) => {
-      if (i < 5) nextBlue[i].nickname = name;
-      else nextRed[i - 5].nickname = name;
-    });
-    setActiveSession(null);
-    setBlueSlots(nextBlue);
-    setRedSlots(nextRed);
-    setBanner({
-      type: 'info',
-      text: `已手动导入 ${lines.length} 名玩家，点击「开始查询」查看战绩`,
-    });
-  }, []);
+  const handleImportLines = useCallback(
+    (lines) => {
+      const nextBlue = createEmptyTeam('blue');
+      const nextRed = createEmptyTeam('red');
+      lines.slice(0, 10).forEach((name, i) => {
+        if (i < 5) nextBlue[i].nickname = name;
+        else nextRed[i - 5].nickname = name;
+      });
+      setActiveSession(null);
+      setBlueSlots(nextBlue);
+      setRedSlots(nextRed);
+      if (showHonors) {
+        const names = lines.slice(0, 10).filter(Boolean);
+        setBanner({
+          type: 'info',
+          text: `已手动导入 ${lines.length} 名玩家，已自动匹配荣誉榜；点击「查询荣誉榜」补齐常用英雄与位置`,
+        });
+        if (names.length > 0) {
+          void refreshHonorsForNames(names, false);
+        }
+      } else {
+        setBanner({
+          type: 'info',
+          text: `已手动导入 ${lines.length} 名玩家，点击「开始查询」查看战绩`,
+        });
+      }
+    },
+    [showHonors, refreshHonorsForNames],
+  );
 
   const handleAuthSuccess = useCallback(({ token, user: nextUser, isRegister }) => {
     setAuthToken(token);
@@ -401,8 +415,15 @@ export default function App() {
       const noteText = room.note ? ` · ${room.note}` : '';
       setBanner({
         type: total > 0 ? 'ok' : 'info',
-        text: `${phaseText} · 已识别 ${total} 人${noteText}`,
+        text: `${phaseText} · 已识别 ${total} 人${noteText}${showHonors && total > 0 ? '（已先匹配荣誉榜，点「查询荣誉榜」获取常用英雄与位置）' : ''}`,
       });
+
+      if (showHonors && total > 0) {
+        const names = [...nextBlue, ...nextRed].map((s) => s.nickname.trim()).filter(Boolean);
+        if (names.length > 0) {
+          void refreshHonorsForNames(names, false);
+        }
+      }
     } catch {
       setBridgeStatus({ online: false, lcuConnected: false });
       setHelpOpen(true);
@@ -413,7 +434,7 @@ export default function App() {
     } finally {
       setRecognizing(false);
     }
-  }, []);
+  }, [showHonors, refreshHonorsForNames]);
 
   const runSingleQuery = useCallback(
     async (team, idx, nickname, forceRefresh = false, sessionId, runId = null) => {
@@ -470,7 +491,7 @@ export default function App() {
 
   const refreshHonorsForNames = useCallback(async (names, forceRefresh = false) => {
     const clean = Array.from(new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean)));
-    if (!clean.length) return;
+    if (!clean.length) return null;
     setHonorsLoading(true);
     try {
       const res = await fetchHonorsMatch(clean, forceRefresh);
@@ -482,11 +503,15 @@ export default function App() {
           totalRanked: res.totalRanked || 0,
         });
         setHonorsMap((prev) => ({ ...prev, ...res.matches }));
-      } else if (res && res.enabled === false && res.error) {
+        return res;
+      }
+      if (res && res.enabled === false && res.error) {
         setBanner({ type: 'warn', text: res.error });
       }
+      return res;
     } catch {
-      // 荣誉榜联动失败不影响正常战绩查询
+      setBanner({ type: 'warn', text: '暂时无法连接极光荣誉榜，请稍后重试' });
+      return null;
     } finally {
       setHonorsLoading(false);
     }
@@ -500,9 +525,21 @@ export default function App() {
       const names = [...blueSlots, ...redSlots]
         .map((s) => s.nickname.trim())
         .filter(Boolean);
+      setBanner({
+        type: 'info',
+        text:
+          names.length > 0
+            ? '已开启「极光荣誉榜」模式：展示荣誉榜数据 + 常用英雄/位置（隐藏 lzyumi 胜率/评分/KDA/对局明细）'
+            : '已开启「极光荣誉榜」模式：展示荣誉榜数据 + 常用英雄/位置',
+      });
       if (names.length > 0) {
         void refreshHonorsForNames(names, false);
       }
+    } else {
+      setBanner({
+        type: 'info',
+        text: '已关闭「极光荣誉榜」模式，恢复完整战绩查询视图',
+      });
     }
   }, [showHonors, blueSlots, redSlots, refreshHonorsForNames]);
 
@@ -511,6 +548,8 @@ export default function App() {
       const target = team === 'blue' ? blueSlots[idx] : redSlots[idx];
       if (!target || !target.nickname.trim()) return;
 
+      const cleanName = target.nickname.trim();
+
       if (!user) {
         setAuthInitialTab('login');
         setAuthModalOpen(true);
@@ -518,7 +557,6 @@ export default function App() {
         return;
       }
 
-      const cleanName = target.nickname.trim();
       const canReuse =
         activeSession &&
         activeSession.areaId === areaId &&
@@ -568,7 +606,17 @@ export default function App() {
           .catch(() => {});
       }
     },
-    [blueSlots, redSlots, user, activeSession, areaId, allCount, runSingleQuery],
+    [
+      blueSlots,
+      redSlots,
+      showHonors,
+      refreshHonorsForNames,
+      user,
+      activeSession,
+      areaId,
+      allCount,
+      runSingleQuery,
+    ],
   );
 
   const handleStartQuery = useCallback(async () => {
@@ -626,13 +674,20 @@ export default function App() {
 
     setBanner({
       type: 'info',
-      text: session.charged
-        ? `已扣除 1 次整房查询（当前剩余 ${session.credits} 次），正在查询 ${tasks.length} 名玩家...`
-        : `5 分钟内同房间查询免重复扣费（剩余 ${session.credits} 次），正在刷新...`,
+      text: showHonors
+        ? session.charged
+          ? `已扣除 1 次整房查询（剩余 ${session.credits} 次），正在获取极光荣誉榜 + 常用英雄/位置...`
+          : `5 分钟内同房间查询免重复扣费（剩余 ${session.credits} 次），正在刷新荣誉榜 + 常用英雄/位置...`
+        : session.charged
+          ? `已扣除 1 次整房查询（当前剩余 ${session.credits} 次），正在查询 ${tasks.length} 名玩家...`
+          : `5 分钟内同房间查询免重复扣费（剩余 ${session.credits} 次），正在刷新...`,
     });
 
     if (showHonors) {
-      void refreshHonorsForNames(tasks.map((t) => t.nickname), false);
+      void refreshHonorsForNames(
+        tasks.map((t) => t.nickname),
+        true,
+      );
     }
 
     const runId = queryRunIdRef.current + 1;
@@ -685,7 +740,17 @@ export default function App() {
         // ignore finish error
       }
     }
-  }, [blueSlots, redSlots, user, backendStatus.newUserCredits, areaId, allCount, runSingleQuery]);
+  }, [
+    blueSlots,
+    redSlots,
+    showHonors,
+    refreshHonorsForNames,
+    user,
+    backendStatus.newUserCredits,
+    areaId,
+    allCount,
+    runSingleQuery,
+  ]);
 
   return (
     <div className="app-shell">
@@ -802,7 +867,13 @@ export default function App() {
           </div>
         )}
 
-        <TeamComparisonBar blueSlots={blueSlots} redSlots={redSlots} />
+        <TeamComparisonBar
+          blueSlots={blueSlots}
+          redSlots={redSlots}
+          showHonors={showHonors}
+          honorsMap={honorsMap}
+          honorsMeta={honorsMeta}
+        />
 
         <div className="board-grid">
           <TeamColumn
@@ -811,6 +882,7 @@ export default function App() {
             slots={blueSlots}
             allCount={allCount}
             showHonors={showHonors}
+            honorsLoading={honorsLoading}
             honorsMap={honorsMap}
             honorsMeta={honorsMeta}
             onNicknameChange={handleNicknameChange}
@@ -824,6 +896,7 @@ export default function App() {
             slots={redSlots}
             allCount={allCount}
             showHonors={showHonors}
+            honorsLoading={honorsLoading}
             honorsMap={honorsMap}
             honorsMeta={honorsMeta}
             onNicknameChange={handleNicknameChange}

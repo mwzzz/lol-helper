@@ -201,7 +201,7 @@ export default function TopBar({
               disabled={honorsLoading}
               role="switch"
               aria-checked={showHonors}
-              title="免费功能：联动极光电竞荣誉榜，在玩家卡片上同时展示极光分、马匹徽章、排名与内战战绩"
+              title="开启后：展示极光荣誉榜数据 + 常用英雄/位置（隐藏 lzyumi 胜率/评分/KDA/对局明细；整房计 1 次，5 分钟内同房免费）"
             >
               <Trophy size={15} />
               <span>极光荣誉榜</span>
@@ -243,15 +243,28 @@ export default function TopBar({
 
             <button
               type="button"
-              className="btn btn-primary"
+              className={`btn ${showHonors ? 'btn-honors-query' : 'btn-primary'}`}
               onClick={onStartQuery}
               disabled={querying || !hasAnyPlayer}
+              title={
+                showHonors
+                  ? '查询极光荣誉榜数据 + 常用英雄/位置（整房计 1 次，同房 5 分钟内免费）'
+                  : undefined
+              }
             >
-              {querying ? <RefreshCw size={16} className="spin" /> : <Search size={16} />}
+              {querying ? (
+                <RefreshCw size={16} className="spin" />
+              ) : showHonors ? (
+                <Trophy size={16} />
+              ) : (
+                <Search size={16} />
+              )}
               <span>
                 {querying
                   ? `查询中 ${queryProgress.done}/${queryProgress.total}`
-                  : '开始查询'}
+                  : showHonors
+                    ? '查询荣誉榜'
+                    : '开始查询'}
               </span>
             </button>
 
