@@ -257,6 +257,34 @@ export default function App() {
     setBanner(null);
   }, []);
 
+  const refreshHonorsForNames = useCallback(async (names, forceRefresh = false) => {
+    const clean = Array.from(new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean)));
+    if (!clean.length) return null;
+    setHonorsLoading(true);
+    try {
+      const res = await fetchHonorsMatch(clean, forceRefresh);
+      if (res?.enabled && res?.matches) {
+        setHonorsMeta({
+          merchantName: res.merchantName || '极光电竞',
+          scoreName: res.scoreName || '极光分',
+          periodLabel: res.periodLabel || '本赛季',
+          totalRanked: res.totalRanked || 0,
+        });
+        setHonorsMap((prev) => ({ ...prev, ...res.matches }));
+        return res;
+      }
+      if (res && res.enabled === false && res.error) {
+        setBanner({ type: 'warn', text: res.error });
+      }
+      return res;
+    } catch {
+      setBanner({ type: 'warn', text: '暂时无法连接极光荣誉榜，请稍后重试' });
+      return null;
+    } finally {
+      setHonorsLoading(false);
+    }
+  }, []);
+
   const handleImportLines = useCallback(
     (lines) => {
       const nextBlue = createEmptyTeam('blue');
@@ -488,34 +516,6 @@ export default function App() {
     },
     [areaId, allCount, updateSlot],
   );
-
-  const refreshHonorsForNames = useCallback(async (names, forceRefresh = false) => {
-    const clean = Array.from(new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean)));
-    if (!clean.length) return null;
-    setHonorsLoading(true);
-    try {
-      const res = await fetchHonorsMatch(clean, forceRefresh);
-      if (res?.enabled && res?.matches) {
-        setHonorsMeta({
-          merchantName: res.merchantName || '极光电竞',
-          scoreName: res.scoreName || '极光分',
-          periodLabel: res.periodLabel || '本赛季',
-          totalRanked: res.totalRanked || 0,
-        });
-        setHonorsMap((prev) => ({ ...prev, ...res.matches }));
-        return res;
-      }
-      if (res && res.enabled === false && res.error) {
-        setBanner({ type: 'warn', text: res.error });
-      }
-      return res;
-    } catch {
-      setBanner({ type: 'warn', text: '暂时无法连接极光荣誉榜，请稍后重试' });
-      return null;
-    } finally {
-      setHonorsLoading(false);
-    }
-  }, []);
 
   const handleToggleHonors = useCallback(() => {
     const next = !showHonors;
