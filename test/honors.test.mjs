@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 import { createHonorsService, normalizeHonorKey } from '../server/src/honorsService.mjs';
+
+const require = createRequire(import.meta.url);
 
 describe('honorsService - 极光电竞荣誉榜联动匹配', () => {
   it('normalizeHonorKey 正确去 #tag、去零宽字符、规范大小写与空格', () => {
@@ -117,5 +120,76 @@ describe('honorsService - 极光电竞荣誉榜联动匹配', () => {
     assert.equal(res.ok, false);
     assert.equal(res.enabled, false);
     assert.deepEqual(res.matches, {});
+  });
+});
+
+describe('POST /api/honors/match 权限控制', () => {
+  it('未登录返回 401，普通用户返回 403，仅管理员返回 200', async () => {
+    const express = require('../server/node_modules/express');
+    const { createApiRouter } = await import('../server/src/routes.mjs');
+    const { signToken } = await import('../server/src/auth.mjs');
+
+    const secret = 'test-honors-auth-secret';
+    const fakeUsers = new Map([
+      [1, { id: 1, username: 'admin', role: 'admin', credits: 100, status: 'active', created_at: '2026-12-01' }],
+      [2, { id: 2, username: 'player1', role: 'user', credits: 10, status: 'active', created_at: '2026-12-01' }],
+    ]);
+    const fakeDb = {
+      prepare: () => ({
+        get: (id) => fakeUsers.get(Number(id)) || null,
+      }),
+    };
+    const fakeHonors = {
+      matchPlayers: async (names) => ({
+        ok: true,
+        enabled: true,
+        matches: Object.fromEntries((names || []).map((n) => [normalizeHonorKey(n), null])),
+      }),
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/api',
+      createApiRouter({
+        lzyumiClient: { getAuthStatus: () => ({ authConfigured: true }) },
+        honorsService: fakeHonors,
+        db: fakeDb,
+        billingService: {},
+        authSecret: secret,
+      }),
+    );
+
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const { port } = server.address();
+      const url = `http://127.0.0.1:${port}/api/honors/match`;
+      const body = JSON.stringify({ nicknames: ['猎人与野猪#76751'] });
+
+      const rAnon = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      assert.equal(rAnon.status, 401);
+
+      const userToken = signToken({ sub: 2, role: 'user' }, secret);
+      const rUser = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userToken}` },
+        body,
+      });
+      assert.equal(rUser.status, 403);
+
+      const adminToken = signToken({ sub: 1, role: 'admin' }, secret);
+      const rAdmin = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body,
+      });
+      assert.equal(rAdmin.status, 200);
+      const json = await rAdmin.json();
+      assert.equal(json.ok, true);
+      assert.equal(json.enabled, true);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

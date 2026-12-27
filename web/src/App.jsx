@@ -73,6 +73,8 @@ export default function App() {
   });
 
   const [user, setUser] = useState(null);
+  const canUseHonors = Boolean(user && user.role === 'admin');
+  const honorsActive = Boolean(canUseHonors && showHonors);
   const [activeSession, setActiveSession] = useState(null); // { sessionId, areaId, allCount, players: Set }
 
   const [recognizing, setRecognizing] = useState(false);
@@ -257,33 +259,42 @@ export default function App() {
     setBanner(null);
   }, []);
 
-  const refreshHonorsForNames = useCallback(async (names, forceRefresh = false) => {
-    const clean = Array.from(new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean)));
-    if (!clean.length) return null;
-    setHonorsLoading(true);
-    try {
-      const res = await fetchHonorsMatch(clean, forceRefresh);
-      if (res?.enabled && res?.matches) {
-        setHonorsMeta({
-          merchantName: res.merchantName || '极光电竞',
-          scoreName: res.scoreName || '极光分',
-          periodLabel: res.periodLabel || '本赛季',
-          totalRanked: res.totalRanked || 0,
-        });
-        setHonorsMap((prev) => ({ ...prev, ...res.matches }));
+  const refreshHonorsForNames = useCallback(
+    async (names, forceRefresh = false) => {
+      if (!canUseHonors) return null;
+      const clean = Array.from(new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean)));
+      if (!clean.length) return null;
+      setHonorsLoading(true);
+      try {
+        const res = await fetchHonorsMatch(clean, forceRefresh);
+        if (res?.enabled && res?.matches) {
+          setHonorsMeta({
+            merchantName: res.merchantName || '极光电竞',
+            scoreName: res.scoreName || '极光分',
+            periodLabel: res.periodLabel || '本赛季',
+            totalRanked: res.totalRanked || 0,
+          });
+          setHonorsMap((prev) => ({ ...prev, ...res.matches }));
+          return res;
+        }
+        if (res && res.enabled === false && res.error) {
+          setBanner({ type: 'warn', text: res.error });
+        }
         return res;
+      } catch (err) {
+        if (err?.status === 401 || err?.status === 403) {
+          setHonorsMap({});
+          setHonorsMeta(null);
+          return null;
+        }
+        setBanner({ type: 'warn', text: '暂时无法连接极光荣誉榜，请稍后重试' });
+        return null;
+      } finally {
+        setHonorsLoading(false);
       }
-      if (res && res.enabled === false && res.error) {
-        setBanner({ type: 'warn', text: res.error });
-      }
-      return res;
-    } catch {
-      setBanner({ type: 'warn', text: '暂时无法连接极光荣誉榜，请稍后重试' });
-      return null;
-    } finally {
-      setHonorsLoading(false);
-    }
-  }, []);
+    },
+    [canUseHonors],
+  );
 
   const handleImportLines = useCallback(
     (lines) => {
@@ -296,7 +307,7 @@ export default function App() {
       setActiveSession(null);
       setBlueSlots(nextBlue);
       setRedSlots(nextRed);
-      if (showHonors) {
+      if (honorsActive) {
         const names = lines.slice(0, 10).filter(Boolean);
         setBanner({
           type: 'info',
@@ -312,12 +323,16 @@ export default function App() {
         });
       }
     },
-    [showHonors, refreshHonorsForNames],
+    [honorsActive, refreshHonorsForNames],
   );
 
   const handleAuthSuccess = useCallback(({ token, user: nextUser, isRegister }) => {
     setAuthToken(token);
     setUser(nextUser);
+    if (!nextUser || nextUser.role !== 'admin') {
+      setHonorsMap({});
+      setHonorsMeta(null);
+    }
     if (isRegister) {
       clearSavedRefCode();
       setSavedRefCode('');
@@ -404,6 +419,8 @@ export default function App() {
     clearAuthToken();
     setUser(null);
     setActiveSession(null);
+    setHonorsMap({});
+    setHonorsMeta(null);
     setBanner({ type: 'info', text: '已退出登录' });
   }, []);
 
@@ -443,10 +460,10 @@ export default function App() {
       const noteText = room.note ? ` · ${room.note}` : '';
       setBanner({
         type: total > 0 ? 'ok' : 'info',
-        text: `${phaseText} · 已识别 ${total} 人${noteText}${showHonors && total > 0 ? '（已先匹配荣誉榜，点「查询荣誉榜」获取常用英雄与位置）' : ''}`,
+        text: `${phaseText} · 已识别 ${total} 人${noteText}${honorsActive && total > 0 ? '（已先匹配荣誉榜，点「查询荣誉榜」获取常用英雄与位置）' : ''}`,
       });
 
-      if (showHonors && total > 0) {
+      if (honorsActive && total > 0) {
         const names = [...nextBlue, ...nextRed].map((s) => s.nickname.trim()).filter(Boolean);
         if (names.length > 0) {
           void refreshHonorsForNames(names, false);
@@ -462,7 +479,7 @@ export default function App() {
     } finally {
       setRecognizing(false);
     }
-  }, [showHonors, refreshHonorsForNames]);
+  }, [honorsActive, refreshHonorsForNames]);
 
   const runSingleQuery = useCallback(
     async (team, idx, nickname, forceRefresh = false, sessionId, runId = null) => {
@@ -518,6 +535,12 @@ export default function App() {
   );
 
   const handleToggleHonors = useCallback(() => {
+    if (!canUseHonors) {
+      setShowHonors(false);
+      setSavedJiguangHonors(false);
+      setBanner({ type: 'warn', text: '仅管理员可使用「极光荣誉榜」功能' });
+      return;
+    }
     const next = !showHonors;
     setShowHonors(next);
     setSavedJiguangHonors(next);
@@ -541,7 +564,7 @@ export default function App() {
         text: '已关闭「极光荣誉榜」模式，恢复完整战绩查询视图',
       });
     }
-  }, [showHonors, blueSlots, redSlots, refreshHonorsForNames]);
+  }, [canUseHonors, showHonors, blueSlots, redSlots, refreshHonorsForNames]);
 
   const handleRetrySlot = useCallback(
     async (team, idx, forceRefresh = true) => {
@@ -590,7 +613,7 @@ export default function App() {
         }
       }
 
-      if (showHonors) {
+      if (honorsActive) {
         void refreshHonorsForNames([cleanName], forceRefresh);
       }
 
@@ -609,7 +632,7 @@ export default function App() {
     [
       blueSlots,
       redSlots,
-      showHonors,
+      honorsActive,
       refreshHonorsForNames,
       user,
       activeSession,
@@ -674,7 +697,7 @@ export default function App() {
 
     setBanner({
       type: 'info',
-      text: showHonors
+      text: honorsActive
         ? session.charged
           ? `已扣除 1 次整房查询（剩余 ${session.credits} 次），正在获取极光荣誉榜 + 常用英雄/位置...`
           : `5 分钟内同房间查询免重复扣费（剩余 ${session.credits} 次），正在刷新荣誉榜 + 常用英雄/位置...`
@@ -683,7 +706,7 @@ export default function App() {
           : `5 分钟内同房间查询免重复扣费（剩余 ${session.credits} 次），正在刷新...`,
     });
 
-    if (showHonors) {
+    if (honorsActive) {
       void refreshHonorsForNames(
         tasks.map((t) => t.nickname),
         true,
@@ -743,7 +766,7 @@ export default function App() {
   }, [
     blueSlots,
     redSlots,
-    showHonors,
+    honorsActive,
     refreshHonorsForNames,
     user,
     backendStatus.newUserCredits,
@@ -787,7 +810,8 @@ export default function App() {
         autoAccept={autoAccept}
         autoAcceptBusy={autoAcceptBusy}
         onToggleAutoAccept={handleToggleAutoAccept}
-        showHonors={showHonors}
+        canUseHonors={canUseHonors}
+        showHonors={honorsActive}
         honorsLoading={honorsLoading}
         onToggleHonors={handleToggleHonors}
       />
@@ -870,7 +894,7 @@ export default function App() {
         <TeamComparisonBar
           blueSlots={blueSlots}
           redSlots={redSlots}
-          showHonors={showHonors}
+          showHonors={honorsActive}
           honorsMap={honorsMap}
           honorsMeta={honorsMeta}
         />
@@ -881,7 +905,7 @@ export default function App() {
             title="蓝方阵营"
             slots={blueSlots}
             allCount={allCount}
-            showHonors={showHonors}
+            showHonors={honorsActive}
             honorsLoading={honorsLoading}
             honorsMap={honorsMap}
             honorsMeta={honorsMeta}
@@ -895,7 +919,7 @@ export default function App() {
             title="红方阵营"
             slots={redSlots}
             allCount={allCount}
-            showHonors={showHonors}
+            showHonors={honorsActive}
             honorsLoading={honorsLoading}
             honorsMap={honorsMap}
             honorsMeta={honorsMeta}

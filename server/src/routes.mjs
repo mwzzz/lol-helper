@@ -411,9 +411,9 @@ export function createApiRouter({
     return res.json(result);
   });
 
-  // Public read-only linkage: match current room nicknames against Jiguang esports honors board.
+  // Admin-only linkage: match current room nicknames against Jiguang esports honors board.
   // Free (does not deduct query credits), cached server-side for 60s, exposes zero sensitive data.
-  router.post('/honors/match', async (req, res) => {
+  router.post('/honors/match', requireAuth, requireAdmin, async (req, res) => {
     if (!honorsService) {
       return res.json({
         ok: true,

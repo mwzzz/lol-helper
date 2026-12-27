@@ -44,6 +44,7 @@ export default function TopBar({
   autoAccept,
   autoAcceptBusy,
   onToggleAutoAccept,
+  canUseHonors = false,
   showHonors,
   honorsLoading,
   onToggleHonors,
@@ -194,21 +195,23 @@ export default function TopBar({
           </div>
 
           <div className="action-group">
-            <button
-              type="button"
-              className={`btn btn-honors-toggle ${showHonors ? 'is-on' : ''}`}
-              onClick={onToggleHonors}
-              disabled={honorsLoading}
-              role="switch"
-              aria-checked={showHonors}
-              title="开启后：展示极光荣誉榜数据 + 常用英雄/位置（隐藏 lzyumi 胜率/评分/KDA/对局明细；整房计 1 次，5 分钟内同房免费）"
-            >
-              <Trophy size={15} />
-              <span>极光荣誉榜</span>
-              <span className="switch-track" aria-hidden="true">
-                <span className="switch-thumb" />
-              </span>
-            </button>
+            {canUseHonors && (
+              <button
+                type="button"
+                className={`btn btn-honors-toggle ${showHonors ? 'is-on' : ''}`}
+                onClick={onToggleHonors}
+                disabled={honorsLoading}
+                role="switch"
+                aria-checked={showHonors}
+                title="仅管理员可用：开启后展示极光荣誉榜数据 + 常用英雄/位置（隐藏 lzyumi 胜率/评分/KDA/对局明细；整房计 1 次，5 分钟内同房免费）"
+              >
+                <Trophy size={15} />
+                <span>极光荣誉榜</span>
+                <span className="switch-track" aria-hidden="true">
+                  <span className="switch-thumb" />
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
